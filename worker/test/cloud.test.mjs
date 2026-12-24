@@ -1,0 +1,160 @@
+// Проверка облака на локальной копии сервера: node worker/test/cloud.test.mjs [адрес]
+// Перед запуском: worker/.dev.vars с BOT_TOKEN="1:TEST", ALLOWED_IDS="100,200", BOT_USERNAME="test_bot"
+import { createHmac, randomBytes } from 'node:crypto'
+import assert from 'node:assert/strict'
+
+const URL_ = process.argv[2] ?? 'http://127.0.0.1:8799'
+const TOKEN = '1:TEST'
+export function sign(user, extra = {}, { token = TOKEN, at = Date.now() } = {}) {
+  const p = { user: JSON.stringify(user), auth_date: String(Math.floor(at / 1000)), ...extra }
+  const check = Object.keys(p).sort().map((k) => `${k}=${p[k]}`).join('\n')
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+  return new URLSearchParams({ ...p, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString()
+}
+const run = randomBytes(4).toString('hex')
+const uid = () => 1e9 + Math.floor(Math.random() * 1e9)
+const COACH = { id: 100, first_name: 'Тренер' }
+const COACH2 = { id: 200, first_name: 'Другой тренер' }
+const ann = { id: uid(), first_name: 'Аня', username: 'anya' }
+const bob = { id: uid(), first_name: 'Боб' }
+const eve = { id: uid(), first_name: 'Ева' }
+
+async function call(user, path, body, opt = {}) {
+  const r = await fetch(URL_ + path, {
+    method: opt.method ?? 'POST',
+    headers: { ...(user ? { Authorization: 'tma ' + (typeof user === 'string' ? user : sign(user)) } : {}), ...(opt.type ? { 'Content-Type': opt.type } : {}) },
+    body: opt.raw ?? (opt.method === 'GET' ? undefined : JSON.stringify(body ?? {})),
+  })
+  const type = r.headers.get('content-type') || ''
+  return { status: r.status, body: type.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) }
+}
+const ch = (store, id, data, at = Date.now()) => ({ store, id, at, ...(data ? { data: { id, ...data } } : { deleted: true }) })
+let n = 0
+const ok = async (name, f) => { await f(); n++; console.log('ok', name) }
+
+const A = `a-${run}`, B = `b-${run}`
+let cur = 0
+
+await ok('без подписи, с чужим токеном и со старой подписью не пускает', async () => {
+  assert.equal((await call(null, '/api/sync')).status, 401)
+  assert.equal((await call(sign(COACH, {}, { token: '2:X' }), '/api/sync')).status, 401)
+  assert.equal((await call(sign(COACH, {}, { at: Date.now() - 25 * 3600e3 }), '/api/sync')).status, 401)
+  assert.equal((await call(sign(ann).replace(String(ann.id), '100'), '/api/sync')).status, 401)
+})
+await ok('посторонний ничего не видит', async () => {
+  for (const p of ['/api/session', '/api/sync', '/api/invite', '/api/access', '/api/revoke']) assert.equal((await call(eve, p, { clientId: A })).status, 403, p)
+  assert.equal((await call(eve, '/api/session', { invite: 'nope' })).body.code, 'invite_bad')
+})
+await ok('тренер загружает и получает записи', async () => {
+  const start = (await drain(COACH, 0)).cursor
+  const r = await call(COACH, '/api/sync', { since: start, changes: [
+    ch('clients', A, { firstName: 'Аня', lastName: '', notes: 'СЕКРЕТ', phone: '1', createdAt: 'x' }),
+    ch('clients', B, { firstName: 'Боб', lastName: '', notes: 'СЕКРЕТ2', createdAt: 'x' }),
+    ch('weights', `wa-${run}`, { clientId: A, date: '2026-01-01', weightKg: 60 }),
+    ch('weights', `wb-${run}`, { clientId: B, date: '2026-01-01', weightKg: 90 }),
+    ch('workouts', `${A}_2026-01-01`, { clientId: A, date: '2026-01-01', exercises: [{ name: 'Жим "лёжа"' }] }),
+    ch('photos', `pa-${run}`, { clientId: A, date: '2026-01-01' }),
+    ch('photos', `pb-${run}`, { clientId: B, date: '2026-01-01' }),
+    ch('exercises', `e-${run}`, { category: 'chest', name: 'Своё' }),
+  ] })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body.records.length, 8)
+  assert.equal(r.body.records.find((x) => x.store === 'workouts').data.exercises[0].name, 'Жим "лёжа"')
+  assert.equal(r.body.cursor, start + 8)
+  cur = r.body.cursor
+})
+await ok('другой тренер не видит чужих записей', async () => {
+  const s = JSON.stringify((await drain(COACH2, 0)).records)
+  assert.ok(!s.includes(run))
+  assert.equal((await call(COACH2, '/api/invite', { clientId: A })).status, 404)
+  assert.equal((await call(COACH2, `/api/photo/pa-${run}`, null, { method: 'GET' })).status, 404)
+})
+await ok('фото загружается и скачивается', async () => {
+  for (const id of ['pa', 'pb']) assert.equal((await call(COACH, `/api/photo/${id}-${run}`, null, { method: 'PUT', type: 'image/jpeg', raw: Buffer.from('JPEG-' + id) })).status, 200)
+  assert.equal((await call(COACH, `/api/photo/pa-${run}`, null, { method: 'GET' })).body.toString(), 'JPEG-pa')
+  assert.equal((await call(COACH, `/api/photo/pa-${run}`, null, { method: 'PUT', type: 'text/html', raw: 'x' })).status, 400)
+})
+let link
+await ok('приглашение: новая ссылка отменяет старую, срабатывает один раз', async () => {
+  const code = (r) => new URL(r.body.link).searchParams.get('startapp')
+  const first = await call(COACH, '/api/invite', { clientId: A })
+  assert.equal(first.status, 200, JSON.stringify(first.body))
+  link = code(await call(COACH, '/api/invite', { clientId: A }))
+  assert.match(link, /^[\w-]{32}$/)
+  assert.equal((await call(eve, '/api/session', { invite: code(first) })).status, 403)
+  assert.ok((await call(COACH, '/api/access', { clientId: A })).body.invite)
+  const both = await Promise.all([call(ann, '/api/session', { invite: link }), call(ann, '/api/session', { invite: link })])
+  assert.ok(both.some((r) => r.body.role === 'student' && r.body.clientId === A))
+  assert.equal((await call(eve, '/api/session', { invite: link })).status, 403)
+  assert.equal((await call(ann, '/api/session', { invite: link })).body.clientId, A)
+  const acc = (await call(COACH, '/api/access', { clientId: A })).body
+  assert.equal(acc.member.name, 'Аня'); assert.equal(acc.invite, null)
+  assert.equal((await call(COACH, '/api/invite', { clientId: A })).status, 409)
+})
+await ok('два человека одновременно по одной ссылке — войдёт один', async () => {
+  const c = new URL((await call(COACH, '/api/invite', { clientId: B })).body.link).searchParams.get('startapp')
+  const r = await Promise.all([bob, eve].map((u) => call(u, '/api/session', { invite: c })))
+  assert.deepEqual(r.map((x) => x.status).sort(), [200, 403])
+  await call(COACH, '/api/revoke', { clientId: B })
+  const c2 = new URL((await call(COACH, '/api/invite', { clientId: B })).body.link).searchParams.get('startapp')
+  assert.equal((await call(bob, '/api/session', { invite: c2 })).body.clientId, B)
+})
+await ok('ученик видит только своё и без заметок', async () => {
+  const r = await drain(ann, 0)
+  const s = JSON.stringify(r.records)
+  assert.deepEqual(r.records.map((x) => x.store).sort(), ['clients', 'photos', 'weights', 'workouts'])
+  assert.ok(!s.includes('СЕКРЕТ') && !s.includes(B) && !s.includes('Своё'))
+  assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'GET' })).status, 200)
+  assert.equal((await call(ann, `/api/photo/pb-${run}`, null, { method: 'GET' })).status, 404)
+})
+await ok('ученик ничего не меняет', async () => {
+  assert.equal((await call(ann, '/api/sync', { since: 0, changes: [ch('weights', `x-${run}`, { clientId: A, date: '2026-01-01', weightKg: 1 })] })).status, 403)
+  assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'PUT', type: 'image/jpeg', raw: 'x' })).status, 403)
+  for (const p of ['/api/invite', '/api/revoke', '/api/access']) assert.equal((await call(ann, p, { clientId: A })).status, 403)
+})
+await ok('побеждает поздняя правка, проигравший получает верную версию', async () => {
+  const id = `wa-${run}`
+  await call(COACH, '/api/sync', { since: cur, changes: [ch('weights', id, { clientId: A, date: '2026-01-01', weightKg: 61 })] })
+  const r = await call(COACH, '/api/sync', { since: (await drain(COACH, cur)).cursor, changes: [ch('weights', id, { clientId: A, date: '2026-01-01', weightKg: 1 }, 1)] })
+  assert.equal(r.body.records.length, 1); assert.equal(r.body.records[0].data.weightKg, 61)
+})
+await ok('удаление доходит до ученика, фото стирается', async () => {
+  const before = (await drain(ann, 0)).cursor
+  await call(COACH, '/api/sync', { since: 0, changes: [ch('photos', `pa-${run}`), ch('weights', `wa-${run}`)] })
+  const r = await drain(ann, before)
+  assert.deepEqual(r.records.map((x) => [x.store, x.deleted]), [['photos', true], ['weights', true]])
+  assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'GET' })).status, 404)
+})
+await ok('плохие записи отклоняются', async () => {
+  for (const c of [ch('hack', 'x', {}), ch('weights', 'x', {}), ch('weights', "x' OR 1", { clientId: A }), { store: 'weights', id: 'x', data: { id: 'y', clientId: A } }, null])
+    assert.equal((await call(COACH, '/api/sync', { changes: [c] })).status, 400)
+})
+await ok('много записей приходит страницами без потерь', async () => {
+  const s = (await drain(COACH, 0)).cursor
+  for (let k = 0; k < 4; k++) await call(COACH, '/api/sync', { since: s, changes: Array.from({ length: 200 }, (_, i) => ch('weights', `m${k}-${i}-${run}`, { clientId: B, date: '2026-01-01', weightKg: i })) })
+  const r = await drain(COACH, s)
+  assert.equal(new Set(r.records.map((x) => x.id)).size, 800); assert.equal(r.records.length, 800)
+})
+await ok('закрытие доступа и удаление ученика действуют сразу', async () => {
+  await call(COACH, '/api/revoke', { clientId: A })
+  assert.equal((await call(ann, '/api/sync')).status, 403)
+  await call(COACH, '/api/sync', { changes: [ch('clients', B)] })
+  assert.equal((await call(bob, '/api/sync')).status, 403)
+  assert.equal((await call(COACH, '/api/invite', { clientId: B })).status, 404)
+})
+await ok('старая отправка файлов по-прежнему закрыта для посторонних', async () => {
+  const fd = new FormData(); fd.append('initData', sign(ann)); fd.append('file', new File(['x'], 'a.xlsx'))
+  assert.equal((await fetch(URL_, { method: 'POST', body: fd })).status, 403)
+  assert.equal((await fetch(URL_)).status, 405)
+})
+console.log(`Все проверки пройдены: ${n}`)
+
+async function drain(user, since) {
+  const records = []
+  for (;;) {
+    const { status, body } = await call(user, '/api/sync', { since })
+    assert.equal(status, 200, JSON.stringify(body))
+    records.push(...body.records); since = body.cursor
+    if (!body.more) return { records, cursor: since }
+  }
+}

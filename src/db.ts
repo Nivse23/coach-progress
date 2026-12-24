@@ -1,17 +1,22 @@
 // Слой хранения данных.
-// Сейчас: IndexedDB (данные лежат на устройстве, где открыт Telegram).
-// Позже этот же интерфейс можно реализовать через Supabase — экраны менять не придётся.
+// IndexedDB: рабочая копия данных на устройстве, где открыт Telegram.
+// Каждая правка попадает ещё и в очередь outbox — оттуда её забирает облако (cloud.ts).
 import type { Client, CustomExercise, Measurement, Photo, WeightEntry, Workout } from './types'
 
-const DB_NAME = 'fit-trainer'
-const DB_VERSION = 3
+let dbName = 'fit-trainer'
+const DB_VERSION = 4
+
+/** У ученика своя база: на одном телефоне данные тренера и ученика не смешиваются. Вызывать до первого обращения. */
+export function openStudentDb(tgId: number) {
+  dbName = `fit-trainer-student-${tgId}`
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
   dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION)
+    const req = indexedDB.open(dbName, DB_VERSION)
     req.onupgradeneeded = (e) => {
       const db = req.result
       // Миграции по версиям: старые данные сохраняются
@@ -27,8 +32,20 @@ function openDb(): Promise<IDBDatabase> {
       if (e.oldVersion < 3) {
         db.createObjectStore('workouts', { keyPath: 'id' }).createIndex('clientId', 'clientId')
       }
+      if (e.oldVersion < 4) {
+        db.createObjectStore('outbox', { keyPath: 'key' }) // что ещё не отправлено в облако
+        db.createObjectStore('photoQueue', { keyPath: 'id' }) // фото, которые ещё не скачаны
+        db.createObjectStore('meta') // служебное: включено ли облако, докуда синхронизировано
+      }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      // Не мешаем обновлению базы, если приложение открыто ещё где-то
+      req.result.onversionchange = () => {
+        req.result.close()
+        dbPromise = null
+      }
+      resolve(req.result)
+    }
     req.onerror = () => reject(req.error)
   })
   // Просим браузер не удалять данные при нехватке места
@@ -65,12 +82,50 @@ async function all<T>(name: StoreName): Promise<T[]> {
 async function byClient<T>(name: ClientStore, clientId: string): Promise<T[]> {
   return wrap((await store(name)).index('clientId').getAll(clientId)) as Promise<T[]>
 }
-async function put<T>(name: StoreName, value: T): Promise<T> {
-  await wrap((await store(name, 'readwrite')).put(value))
+
+const done = (tx: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error ?? new Error('Не удалось сохранить данные'))
+  })
+
+let notifyChange = () => {}
+/** Вызывается после каждой местной правки */
+export const onLocalChange = (f: () => void) => {
+  notifyChange = f
+}
+
+interface OutboxItem {
+  key: string
+  store: StoreName
+  id: string
+  at: number // время правки: в облаке побеждает более поздняя
+  tok: string // меняется при каждой правке — чтобы не потерять правку, сделанную во время отправки
+}
+const queued = (name: StoreName, id: string, at = Date.now()): OutboxItem => ({
+  key: `${name}:${id}`,
+  store: name,
+  id,
+  at,
+  tok: newId(),
+})
+
+// Запись и пометка «отправить в облако» — одной транзакцией
+async function put<T extends { id: string }>(name: StoreName, value: T): Promise<T> {
+  const tx = (await openDb()).transaction([name, 'outbox'], 'readwrite')
+  tx.objectStore(name).put(value)
+  tx.objectStore('outbox').put(queued(name, value.id))
+  await done(tx)
+  notifyChange()
   return value
 }
 async function del(name: StoreName, id: string) {
-  await wrap((await store(name, 'readwrite')).delete(id))
+  const tx = (await openDb()).transaction([name, 'outbox'], 'readwrite')
+  tx.objectStore(name).delete(id)
+  tx.objectStore('outbox').put(queued(name, id))
+  await done(tx)
+  notifyChange()
 }
 
 export const ALL_STORES: StoreName[] = ['clients', 'weights', 'photos', 'exercises', 'measurements', 'workouts']
@@ -85,13 +140,141 @@ export async function dumpAll(): Promise<Record<StoreName, unknown[]>> {
 /** Записывает данные из копии одной транзакцией: совпадающие записи заменяются, остальные остаются */
 export async function restoreAll(data: Partial<Record<StoreName, unknown[]>>) {
   const conn = await openDb()
-  const tx = conn.transaction(ALL_STORES, 'readwrite')
-  for (const name of ALL_STORES) for (const v of data[name] ?? []) tx.objectStore(name).put(v)
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new Error('Восстановление прервано'))
-  })
+  const tx = conn.transaction([...ALL_STORES, 'outbox'], 'readwrite')
+  for (const name of ALL_STORES)
+    for (const v of (data[name] ?? []) as { id: string }[]) {
+      tx.objectStore(name).put(v)
+      tx.objectStore('outbox').put(queued(name, v.id))
+    }
+  await done(tx)
+  notifyChange()
+}
+
+// --- Для облака (cloud.ts) ---
+
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  return wrap((await openDb()).transaction('meta').objectStore('meta').get(key)) as Promise<T | undefined>
+}
+export async function setMeta(key: string, value: unknown) {
+  const tx = (await openDb()).transaction('meta', 'readwrite')
+  tx.objectStore('meta').put(value, key)
+  await done(tx)
+}
+
+/** Стирает всё в текущей базе (ученику закрыли доступ или привязали другую карточку) */
+export async function wipeAll() {
+  const names = [...ALL_STORES, 'outbox', 'photoQueue', 'meta']
+  const tx = (await openDb()).transaction(names, 'readwrite')
+  for (const n of names) tx.objectStore(n).clear()
+  await done(tx)
+}
+
+/** Первое подключение: в очередь идут все записи. Время 1 — если в облаке уже есть запись, главнее она. */
+export async function enqueueAll() {
+  const tx = (await openDb()).transaction([...ALL_STORES, 'outbox', 'meta'], 'readwrite')
+  const out = tx.objectStore('outbox')
+  const waiting = new Set((await wrap(out.getAllKeys())) as string[])
+  for (const name of ALL_STORES)
+    for (const id of (await wrap(tx.objectStore(name).getAllKeys())) as string[])
+      if (!waiting.has(`${name}:${id}`)) out.put(queued(name, id, 1))
+  tx.objectStore('meta').delete('cursor')
+  await done(tx)
+}
+
+export interface OutgoingItem extends OutboxItem {
+  data?: Record<string, unknown> // нет — запись удалена
+  blob?: Blob
+}
+
+export async function outboxBatch(limit: number, maxChars: number): Promise<{ items: OutgoingItem[]; more: boolean }> {
+  const tx = (await openDb()).transaction([...ALL_STORES, 'outbox'])
+  const rows = (await wrap(tx.objectStore('outbox').getAll(null, limit + 1))) as OutboxItem[]
+  const items: OutgoingItem[] = []
+  let chars = 0
+  for (const row of rows.slice(0, limit)) {
+    const rec = (await wrap(tx.objectStore(row.store).get(row.id))) as (Record<string, unknown> & { blob?: Blob }) | undefined
+    const { blob, ...data } = rec ?? {}
+    // Снимок считаем за 30 тысяч знаков: в одной порции не больше десятка фото
+    chars += (rec ? JSON.stringify(data).length : 0) + (blob ? 30_000 : 0)
+    if (items.length && chars > maxChars) break
+    items.push({ ...row, data: rec && data, blob: row.store === 'photos' ? blob : undefined })
+  }
+  return { items, more: items.length < rows.length }
+}
+
+/** Отправлено. Если запись успели изменить ещё раз — она остаётся в очереди. */
+export async function outboxDone(items: OutboxItem[]) {
+  if (!items.length) return
+  const tx = (await openDb()).transaction('outbox', 'readwrite')
+  const out = tx.objectStore('outbox')
+  for (const it of items) {
+    const req = out.get(it.key)
+    req.onsuccess = () => {
+      if ((req.result as OutboxItem | undefined)?.tok === it.tok) out.delete(it.key)
+    }
+  }
+  await done(tx)
+}
+
+export interface PulledRecord {
+  store: StoreName
+  id: string
+  deleted?: boolean
+  data?: Record<string, unknown>
+}
+
+/** Записывает пришедшее из облака; возвращает, изменилось ли что-нибудь */
+export async function applyPulled(records: PulledRecord[], cursor: number): Promise<boolean> {
+  const tx = (await openDb()).transaction([...ALL_STORES, 'outbox', 'photoQueue', 'meta'], 'readwrite')
+  let changed = false
+  for (const r of records) {
+    if (!ALL_STORES.includes(r.store)) continue
+    // Здесь есть более свежая неотправленная правка — её не трогаем
+    if (await wrap(tx.objectStore('outbox').getKey(`${r.store}:${r.id}`))) continue
+    const s = tx.objectStore(r.store)
+    const old = (await wrap(s.get(r.id))) as Record<string, unknown> | undefined
+    if (r.deleted) {
+      if (r.store === 'photos') tx.objectStore('photoQueue').delete(r.id)
+      if (old) {
+        s.delete(r.id)
+        changed = true
+      }
+      continue
+    }
+    if (r.store === 'photos' && !old) {
+      tx.objectStore('photoQueue').put(r.data)
+      continue
+    }
+    const { blob, ...plain } = old ?? {}
+    if (old && sameData(plain, r.data!)) continue
+    s.put(blob ? { ...r.data, blob } : r.data)
+    changed = true
+  }
+  tx.objectStore('meta').put(cursor, 'cursor')
+  await done(tx)
+  return changed
+}
+
+// Порядок полей может отличаться, поэтому сравниваем по отсортированным ключам верхнего уровня
+const sameData = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+  const norm = (o: Record<string, unknown>) =>
+    JSON.stringify(Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => [k, o[k]]))
+  return norm(a) === norm(b)
+}
+
+export async function photosToLoad(): Promise<string[]> {
+  return wrap((await openDb()).transaction('photoQueue').objectStore('photoQueue').getAllKeys()) as Promise<string[]>
+}
+export async function photoLoaded(id: string, blob: Blob) {
+  const tx = (await openDb()).transaction(['photos', 'photoQueue'], 'readwrite')
+  const q = tx.objectStore('photoQueue')
+  // Пока качали, фото могли удалить — тогда в очереди его уже нет
+  const meta = (await wrap(q.get(id))) as Record<string, unknown> | undefined
+  if (meta) {
+    tx.objectStore('photos').put({ ...meta, blob })
+    q.delete(id)
+  }
+  await done(tx)
 }
 
 export const newId = () =>

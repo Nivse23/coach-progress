@@ -84,3 +84,14 @@ export const IconRestore = () => (
     <path d="M12 8v4.5l3 1.8" />
   </svg>
 )
+export const IconUser = () => (
+  <svg {...base}>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6" />
+  </svg>
+)
+export const IconCloud = () => (
+  <svg {...base}>
+    <path d="M7 18.5a4.5 4.5 0 0 1-.5-8.97 6 6 0 0 1 11.5 1.5A3.8 3.8 0 0 1 17.5 18.5z" />
+  </svg>
+)

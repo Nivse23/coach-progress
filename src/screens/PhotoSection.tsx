@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCloudVersion } from '../cloud'
 import { compressImage, db, newId, today } from '../db'
 import { IconCamera, IconCompare } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
@@ -6,7 +7,7 @@ import type { Photo } from '../types'
 
 const fmt = (d: string) => new Date(d + 'T00:00').toLocaleDateString('ru-RU')
 
-export default function PhotoSection({ clientId }: { clientId: string }) {
+export default function PhotoSection({ clientId, readOnly }: { clientId: string; readOnly?: boolean }) {
   const [photos, setPhotos] = useState<Photo[]>([])
   const [open, setOpen] = useState<Photo | null>(null)
   const [busy, setBusy] = useState(false)
@@ -17,10 +18,11 @@ export default function PhotoSection({ clientId }: { clientId: string }) {
   const [picked, setPicked] = useState<string[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
 
+  const version = useCloudVersion()
   const reload = () => db.listPhotos(clientId).then(setPhotos)
   useEffect(() => {
     reload()
-  }, [clientId])
+  }, [clientId, version])
 
   // Ссылки на Blob для <img>; освобождаем при смене списка
   const urls = useMemo(() => new Map(photos.map((p) => [p.id, URL.createObjectURL(p.blob)])), [photos])
@@ -101,7 +103,13 @@ export default function PhotoSection({ clientId }: { clientId: string }) {
         </div>
       )}
 
-      {!comparing && (
+      {!comparing && readOnly && photos.length > 1 && (
+        <button className="btn block" style={{ marginBottom: 12 }} onClick={startCompare}>
+          <IconCompare /> Сравнить до и после
+        </button>
+      )}
+
+      {!comparing && !readOnly && (
         <div className="card">
           <div className="add-row">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -146,9 +154,11 @@ export default function PhotoSection({ clientId }: { clientId: string }) {
               {fmt(open.date)}
               {open.note ? ` · ${open.note}` : ''}
             </span>
-            <button className="btn danger small" onClick={() => remove(open)}>
-              Удалить
-            </button>
+            {!readOnly && (
+              <button className="btn danger small" onClick={() => remove(open)}>
+                Удалить
+              </button>
+            )}
           </div>
         </div>
       )}

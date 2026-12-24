@@ -7,7 +7,7 @@ import type { CustomExercise } from '../types'
 import { hasTechnique } from '../technique'
 import TechniqueCard from './TechniqueCard'
 
-export default function Exercises() {
+export default function Exercises({ readOnly }: { readOnly?: boolean }) {
   const [cat, setCat] = useState<string>('all')
   const [q, setQ] = useState('')
   const [custom, setCustom] = useState<CustomExercise[]>([])
@@ -54,9 +54,11 @@ export default function Exercises() {
           <div className="eyebrow">Библиотека</div>
           <h1>Упражнения</h1>
         </div>
-        <button className="btn primary small" onClick={() => setAdding((v) => !v)}>
-          {adding ? 'Отмена' : '+ Своё'}
-        </button>
+        {!readOnly && (
+          <button className="btn primary small" onClick={() => setAdding((v) => !v)}>
+            {adding ? 'Отмена' : '+ Своё'}
+          </button>
+        )}
       </header>
 
       {adding && (

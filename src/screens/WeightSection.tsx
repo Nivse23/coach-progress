@@ -69,10 +69,12 @@ export default function WeightSection({
   clientId,
   weights,
   onChange,
+  readOnly,
 }: {
   clientId: string
   weights: WeightEntry[]
   onChange: () => void
+  readOnly?: boolean
 }) {
   const [date, setDate] = useState(today())
   const [kg, setKg] = useState('')
@@ -120,13 +122,16 @@ export default function WeightSection({
       </div>
 
       <div className="card">
-        <div className="add-row">
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          <input inputMode="decimal" placeholder="Вес, кг" value={kg} onChange={(e) => setKg(e.target.value)} />
-          <button className="btn primary" onClick={add} aria-label="Добавить замер">
-            <IconPlus />
-          </button>
-        </div>
+        {!readOnly && (
+          <div className="add-row">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input inputMode="decimal" placeholder="Вес, кг" value={kg} onChange={(e) => setKg(e.target.value)} />
+            <button className="btn primary" onClick={add} aria-label="Добавить замер">
+              <IconPlus />
+            </button>
+          </div>
+        )}
+        {weights.length === 0 && <p className="muted center small">Записей веса пока нет</p>}
         <ul className="weights">
           {[...weights].reverse().map((w, i, arr) => {
             const prev = arr[i + 1]
@@ -136,9 +141,11 @@ export default function WeightSection({
                 <span>{new Date(w.date + 'T00:00').toLocaleDateString('ru-RU')}</span>
                 <b className="num">{w.weightKg} кг</b>
                 <span className={d ? (d < 0 ? 'down' : 'up') : 'muted'}>{d ? (d > 0 ? `+${d}` : d) : ''}</span>
-                <button className="icon" onClick={() => remove(w)} aria-label="Удалить">
-                  <IconClose />
-                </button>
+                {!readOnly && (
+                  <button className="icon" onClick={() => remove(w)} aria-label="Удалить">
+                    <IconClose />
+                  </button>
+                )}
               </li>
             )
           })}

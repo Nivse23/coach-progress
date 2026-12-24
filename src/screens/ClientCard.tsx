@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Nav } from '../App'
+import { useCloudVersion } from '../cloud'
 import { db } from '../db'
 import { confirmAsk, haptic } from '../telegram'
 import { deliverFile } from '../share'
 import { IconFile } from '../icons'
 import type { Client, WeightEntry } from '../types'
+import ClientStats from './ClientStats'
+import AccessCard from './AccessCard'
 import WeightSection from './WeightSection'
 import PhotoSection from './PhotoSection'
 import MeasureSection from './MeasureSection'
@@ -28,22 +31,17 @@ export default function ClientCard({ id, nav }: { id: string; nav: Nav }) {
   const [exporting, setExporting] = useState(false)
   const [exportMsg, setExportMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
+  const version = useCloudVersion()
   const reloadWeights = useCallback(() => db.listWeights(id).then(setWeights), [id])
 
   useEffect(() => {
     db.getClient(id).then((c) => setClient(c ?? null))
     reloadWeights()
-  }, [id, reloadWeights])
+  }, [id, reloadWeights, version])
 
   if (client === undefined) return <p className="muted center">Загрузка…</p>
   if (client === null) return <p className="muted center">Ученик не найден</p>
 
-  const current = weights.at(-1)?.weightKg
-  const start = weights[0]?.weightKg
-  const diff = current !== undefined && start !== undefined ? +(current - start).toFixed(1) : undefined
-  const target = client.targetWeightKg
-  // Сколько осталось до целевого веса (по модулю: цель может быть и сбросить, и набрать)
-  const toGo = current !== undefined && target !== undefined ? +Math.abs(target - current).toFixed(1) : undefined
   const years = age(client.birthDate)
 
   async function exportXlsx() {
@@ -91,26 +89,7 @@ export default function ClientCard({ id, nav }: { id: string; nav: Nav }) {
         {exportMsg && <div className={exportMsg.ok ? 'export-msg' : 'export-msg error'}>{exportMsg.text}</div>}
       </header>
 
-      <div className="stats">
-        <div className="stat">
-          <b className="num accent">{current ?? '—'}</b>
-          <span>вес, кг</span>
-        </div>
-        <div className="stat">
-          <b className={'num ' + (diff ? (diff < 0 ? 'down' : 'up') : '')}>
-            {diff === undefined ? '—' : diff > 0 ? `+${diff}` : diff}
-          </b>
-          <span>с начала</span>
-        </div>
-        <div className="stat">
-          <b className="num">{client.heightCm ?? '—'}</b>
-          <span>рост, см</span>
-        </div>
-        <div className="stat">
-          <b className="num">{target ?? '—'}</b>
-          <span>{toGo === undefined ? 'цель, кг' : toGo === 0 ? 'цель достигнута' : `цель · ещё ${toGo}`}</span>
-        </div>
-      </div>
+      <ClientStats client={client} weights={weights} />
 
       <div className="segmented">
         {(
@@ -128,6 +107,7 @@ export default function ClientCard({ id, nav }: { id: string; nav: Nav }) {
         ))}
       </div>
 
+      {tab === 'info' && <AccessCard client={client} nav={nav} />}
       {tab === 'info' && (
         <div className="card">
           <dl className="info">
@@ -138,7 +118,7 @@ export default function ClientCard({ id, nav }: { id: string; nav: Nav }) {
             <dt>Направление</dt>
             <dd>{client.goal ?? '—'}</dd>
             <dt>Целевой вес</dt>
-            <dd>{target ? `${target} кг` : '—'}</dd>
+            <dd>{client.targetWeightKg ? `${client.targetWeightKg} кг` : '—'}</dd>
             <dt>Заметки</dt>
             <dd className="pre">{client.notes ?? '—'}</dd>
             <dt>Добавлен</dt>
@@ -162,7 +142,7 @@ export default function ClientCard({ id, nav }: { id: string; nav: Nav }) {
           onGroup={(date) => nav.push({ name: 'sessionSetup', preselect: id, date })}
         />
       )}
-      {tab === 'measures' &&<MeasureSection clientId={id} />}
+      {tab === 'measures' && <MeasureSection clientId={id} />}
       {tab === 'photos' && <PhotoSection clientId={id} />}
     </>
   )

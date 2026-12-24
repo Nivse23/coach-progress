@@ -9,6 +9,9 @@
 //   ALLOWED_IDS  — ваш Telegram ID (несколько — через запятую)
 // Переменная (wrangler.toml):
 //   ALLOWED_ORIGIN — адрес приложения, например https://<логин>.github.io
+//
+// Запросы /api/* — облако для тренера и учеников, см. cloud.js.
+import { handleApi } from './cloud.js'
 
 const MAX_BYTES = 45 * 1024 * 1024 // 45 МБ (лимит Telegram для ботов — 50 МБ; резервная копия с фото бывает большой)
 const MAX_AGE_SEC = 24 * 60 * 60 // initData старше суток не принимаем
@@ -62,14 +65,29 @@ export default {
     const origin = env.ALLOWED_ORIGIN || '*'
     const cors = {
       'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Max-Age': '86400',
     }
     const reply = (text, status = 200) => new Response(text, { status, headers: cors })
 
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors })
-    if (request.method !== 'POST') return reply('Method not allowed', 405)
     if (!env.BOT_TOKEN) return reply('Сервис не настроен', 500)
+
+    const trainers = String(env.ALLOWED_IDS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    const { pathname } = new URL(request.url)
+    if (pathname.startsWith('/api/')) {
+      // Подпись Telegram едет в заголовке, а не в адресе — так она не попадает в журналы
+      const auth = request.headers.get('authorization') || ''
+      const user = auth.startsWith('tma ') ? await verifyInitData(auth.slice(4), env.BOT_TOKEN) : null
+      return handleApi(request, env, pathname, user, !!user?.id && trainers.includes(String(user.id)), cors)
+    }
+
+    if (request.method !== 'POST') return reply('Method not allowed', 405)
 
     const len = Number(request.headers.get('content-length') || 0)
     if (len > MAX_BYTES) return reply('Файл слишком большой', 413)
@@ -93,11 +111,7 @@ export default {
       return reply(`Нет доступа: подпись не совпала. Токен в Cloudflare от бота @${me.result.username} — откройте приложение именно через него`, 403)
     }
 
-    const allowed = String(env.ALLOWED_IDS || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (!allowed.includes(String(user.id))) return reply(`Нет доступа: ID ${user.id} не в списке`, 403)
+    if (!trainers.includes(String(user.id))) return reply(`Нет доступа: ID ${user.id} не в списке`, 403)
 
     const file = form.get('file')
     if (!(file instanceof File) || file.size === 0 || file.size > MAX_BYTES) return reply('Нет файла', 400)

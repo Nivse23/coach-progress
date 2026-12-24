@@ -6,7 +6,8 @@ interface TgWebApp {
   expand(): void
   colorScheme?: 'light' | 'dark'
   initData?: string // подписанная Telegram строка — по ней сервер проверяет, кто вы
-  initDataUnsafe?: { user?: { id: number; first_name?: string } }
+  initDataUnsafe?: { user?: { id: number; first_name?: string }; start_param?: string }
+  openTelegramLink?(url: string): void
   BackButton: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void }
   HapticFeedback?: { impactOccurred(s: 'light' | 'medium'): void; notificationOccurred(t: 'success' | 'error'): void }
   showConfirm?(text: string, cb: (ok: boolean) => void): void
@@ -24,6 +25,10 @@ declare global {
 export const tg: TgWebApp | undefined = window.Telegram?.WebApp
 // SDK загружен всегда, но initData есть только внутри Telegram
 export const insideTelegram = !!tg?.initDataUnsafe?.user
+
+/** Код из ссылки-приглашения t.me/<бот>?startapp=<код> */
+export const startParam = (): string | undefined =>
+  tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('tgWebAppStartParam') || undefined
 
 export function initTelegram() {
   tg?.ready()

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Nav } from '../App'
 import { ago, daysSince, db, type ActivityEvent } from '../db'
 import { IconCamera, IconChevron, IconDumbbell, IconPlus, IconRuler, IconScale, IconShield, IconUsers } from '../icons'
+import { useCloud } from '../cloud'
 import { lastBackupDate } from '../backup'
 import { tg } from '../telegram'
 import type { Client } from '../types'
@@ -20,6 +21,7 @@ export default function ClientList({ nav }: { nav: Nav }) {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [q, setQ] = useState('')
+  const cloud = useCloud()
 
   useEffect(() => {
     ;(async () => {
@@ -37,7 +39,7 @@ export default function ClientList({ nav }: { nav: Nav }) {
       setRows(withData)
       setEvents(act)
     })()
-  }, [])
+  }, [cloud.version])
 
   const names = new Map((rows ?? []).map((c) => [c.id, `${c.firstName} ${c.lastName}`.trim()]))
   const isActive = (c: Row) => !!c.lastActivity && daysSince(c.lastActivity) <= ACTIVE_DAYS
@@ -92,7 +94,7 @@ export default function ClientList({ nav }: { nav: Nav }) {
           <div className="grow">
             <div className="title">Сделайте резервную копию</div>
             <div className="muted small">
-              {lastBackup ? `Последняя — ${ago(lastBackup)}` : 'Данные хранятся только на этом телефоне'}
+              {lastBackup ? `Последняя — ${ago(lastBackup)}` : cloud.on ? 'Копию ещё не делали' : 'Данные хранятся только на этом телефоне'}
             </div>
           </div>
           <span className="chev">

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useCloudVersion } from '../cloud'
 import { db, newId, today } from '../db'
 import { IconClose } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
@@ -6,16 +7,17 @@ import { MEASURE_FIELDS, type MeasureKey, type Measurement } from '../types'
 
 const fmt = (d: string) => new Date(d + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: '2-digit' })
 
-export default function MeasureSection({ clientId }: { clientId: string }) {
+export default function MeasureSection({ clientId, readOnly }: { clientId: string; readOnly?: boolean }) {
   const [list, setList] = useState<Measurement[]>([])
   const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(today())
   const [vals, setVals] = useState<Partial<Record<MeasureKey, string>>>({})
 
+  const version = useCloudVersion()
   const reload = () => db.listMeasurements(clientId).then(setList)
   useEffect(() => {
     reload()
-  }, [clientId])
+  }, [clientId, version])
 
   async function save() {
     const values: Measurement['values'] = {}
@@ -49,7 +51,7 @@ export default function MeasureSection({ clientId }: { clientId: string }) {
 
   return (
     <>
-      {!adding && (
+      {!adding && !readOnly && (
         <button className="btn primary block" style={{ marginBottom: 12 }} onClick={() => setAdding(true)}>
           Внести замеры
         </button>
@@ -138,9 +140,11 @@ export default function MeasureSection({ clientId }: { clientId: string }) {
                       .join(' · ')}
                   </div>
                 </span>
-                <button className="icon" onClick={() => remove(m)} aria-label="Удалить">
-                  <IconClose />
-                </button>
+                {!readOnly && (
+                  <button className="icon" onClick={() => remove(m)} aria-label="Удалить">
+                    <IconClose />
+                  </button>
+                )}
               </li>
             ))}
           </ul>

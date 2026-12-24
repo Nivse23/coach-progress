@@ -1,6 +1,7 @@
 // Резервная копия: все ученики, тренировки, вес, замеры и фото в один файл — и восстановление из него
 import { useRef, useState } from 'react'
 import { applyBackup, buildBackup, lastBackupDate, markBackupDone, readBackup, type BackupSummary } from '../backup'
+import CloudCard from './CloudCard'
 import { ago } from '../db'
 import { IconRestore, IconShield } from '../icons'
 import { deliverFile } from '../share'
@@ -83,9 +84,11 @@ export default function Backup() {
       <header className="top">
         <div>
           <div className="eyebrow">Данные</div>
-          <h1>Резервная копия</h1>
+          <h1>Облако и копия</h1>
         </div>
       </header>
+
+      <CloudCard />
 
       <div className="card">
         <div className="backup-head">

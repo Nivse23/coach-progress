@@ -73,7 +73,7 @@ export default function App() {
             <IconDumbbell /> Упражнения
           </button>
           <button className={route.name === 'backup' ? 'active' : ''} onClick={() => nav.tab({ name: 'backup' })}>
-            <IconShield /> Копия
+            <IconShield /> Данные
           </button>
         </nav>
       )}
