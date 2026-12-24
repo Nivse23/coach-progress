@@ -1,10 +1,10 @@
 // Слой хранения данных.
 // IndexedDB: рабочая копия данных на устройстве, где открыт Telegram.
 // Каждая правка попадает ещё и в очередь outbox — оттуда её забирает облако (cloud.ts).
-import type { Client, CustomExercise, Measurement, Photo, Plan, WeightEntry, Workout } from './types'
+import type { Client, CustomExercise, Feedback, Measurement, Photo, Plan, WeightEntry, Workout } from './types'
 
 let dbName = 'fit-trainer'
-const DB_VERSION = 5
+const DB_VERSION = 6
 
 /** У ученика своя база: на одном телефоне данные тренера и ученика не смешиваются. Вызывать до первого обращения. */
 export function openStudentDb(tgId: number) {
@@ -39,9 +39,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (e.oldVersion < 5) {
         db.createObjectStore('plans', { keyPath: 'id' }).createIndex('clientId', 'clientId')
-        // Прежняя версия могла пропустить программы из облака — перечитываем его с начала
-        req.transaction!.objectStore('meta').delete('cursor')
       }
+      if (e.oldVersion < 6) {
+        db.createObjectStore('feedback', { keyPath: 'id' }).createIndex('clientId', 'clientId')
+      }
+      // Прежняя версия могла пропустить из облака записи новых видов — перечитываем его с начала
+      req.transaction!.objectStore('meta').delete('cursor')
     }
     req.onsuccess = () => {
       // Не мешаем обновлению базы, если приложение открыто ещё где-то
@@ -58,13 +61,13 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-type StoreName = 'clients' | 'weights' | 'photos' | 'exercises' | 'measurements' | 'workouts' | 'plans'
-type ClientStore = 'weights' | 'photos' | 'measurements' | 'workouts' | 'plans'
+type StoreName = 'clients' | 'weights' | 'photos' | 'exercises' | 'measurements' | 'workouts' | 'plans' | 'feedback'
+type ClientStore = 'weights' | 'photos' | 'measurements' | 'workouts' | 'plans' | 'feedback'
 
 /** Событие в ленте активности ученика */
 export interface ActivityEvent {
   clientId: string
-  kind: 'weight' | 'measure' | 'photo' | 'workout'
+  kind: 'weight' | 'measure' | 'photo' | 'workout' | 'feedback'
   date: string
   text: string
 }
@@ -133,7 +136,7 @@ async function del(name: StoreName, id: string) {
   notifyChange()
 }
 
-export const ALL_STORES: StoreName[] = ['clients', 'weights', 'photos', 'exercises', 'measurements', 'workouts', 'plans']
+export const ALL_STORES: StoreName[] = ['clients', 'weights', 'photos', 'exercises', 'measurements', 'workouts', 'plans', 'feedback']
 
 /** Все записи всех таблиц — для резервной копии */
 export async function dumpAll(): Promise<Record<StoreName, unknown[]>> {
@@ -311,6 +314,8 @@ export const ago = (date: string) => {
   return new Date(date + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 }
 
+const RATING_TEXT = { bad: '😣 плохо', ok: '😐 нормально', good: '💪 хорошо' }
+
 const byDate = <T extends { date: string }>(a: T, b: T) => a.date.localeCompare(b.date)
 
 export const db = {
@@ -327,6 +332,7 @@ export const db = {
     for (const m of await byClient<Measurement>('measurements', id)) await del('measurements', m.id)
     for (const w of await byClient<Workout>('workouts', id)) await del('workouts', w.id)
     for (const p of await byClient<Plan>('plans', id)) await del('plans', p.id)
+    for (const f of await byClient<Feedback>('feedback', id)) await del('feedback', f.id)
     await del('clients', id)
   },
 
@@ -340,6 +346,10 @@ export const db = {
   savePlan: (p: Plan) => put('plans', p),
   deletePlan: (id: string) => del('plans', id),
 
+  // Оценка тренировки учеником
+  listFeedback: async (clientId: string) => (await byClient<Feedback>('feedback', clientId)).sort(byDate),
+  saveFeedback: (f: Feedback) => put('feedback', f),
+
   // Замеры тела
   listMeasurements: async (clientId: string) => (await byClient<Measurement>('measurements', clientId)).sort(byDate),
   saveMeasurement: (m: Measurement) => put('measurements', m),
@@ -347,12 +357,14 @@ export const db = {
 
   /** Все события всех учеников (вес, замеры, фото), новые сверху — для панели тренера */
   activity: async (): Promise<ActivityEvent[]> => {
-    const [w, m, p, t] = await Promise.all([
+    const [w, m, p, t, f] = await Promise.all([
       all<WeightEntry>('weights'),
       all<Measurement>('measurements'),
       all<Photo>('photos'),
       all<Workout>('workouts'),
+      all<Feedback>('feedback'),
     ])
+    const finished = new Set(f.map((x) => x.id))
     const photoDays = new Map<string, { clientId: string; date: string; n: number }>()
     for (const x of p) {
       const k = x.clientId + x.date
@@ -361,7 +373,14 @@ export const db = {
       photoDays.set(k, g)
     }
     return [
-      ...t.map((x) => ({
+      ...f.map((x) => ({
+        clientId: x.clientId,
+        kind: 'feedback' as const,
+        date: x.date,
+        text: `Тренировка завершена · ${RATING_TEXT[x.rating]}${x.comment ? ` · «${x.comment}»` : ''}`,
+      })),
+      // Завершённую учеником тренировку второй раз не показываем
+      ...t.filter((x) => !finished.has(x.id)).map((x) => ({
         clientId: x.clientId,
         kind: 'workout' as const,
         date: x.date,

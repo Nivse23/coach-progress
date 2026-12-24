@@ -157,7 +157,7 @@ export function syncNow(): Promise<void> {
       set({ error: '', lastSync: Date.now() })
     } catch (e) {
       set({ error: (e as Error).message })
-      if (e instanceof CloudError && e.status === 403) onDenied(e)
+      if (e instanceof CloudError && e.code === 'no_access') onDenied(e)
     } finally {
       running = null
       set({ busy: false })

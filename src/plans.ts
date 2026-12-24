@@ -2,7 +2,13 @@
 import { useEffect, useState } from 'react'
 import { useCloudVersion } from './cloud'
 import { db } from './db'
-import type { Plan, PlanItem } from './types'
+import type { Feedback, Plan, PlanItem, Rating } from './types'
+
+export const RATINGS: Record<Rating, { icon: string; label: string }> = {
+  bad: { icon: '😣', label: 'Плохо' },
+  ok: { icon: '😐', label: 'Нормально' },
+  good: { icon: '💪', label: 'Хорошо' },
+}
 
 export const planId = (clientId: string, date: string) => `${clientId}_${date}`
 
@@ -27,4 +33,13 @@ export function usePlans(ids: string[]) {
   useEffect(() => void reload(), [key, version])
   const planOf = (clientId: string, date: string) => byClient[clientId]?.find((p) => p.date === date)
   return { byClient, planOf, reload }
+}
+
+/** Оценки ученика по дням */
+export function useFeedback(clientId: string | undefined) {
+  const [list, setList] = useState<Feedback[]>([])
+  const version = useCloudVersion()
+  const reload = () => (clientId ? db.listFeedback(clientId).then(setList) : Promise.resolve())
+  useEffect(() => void reload(), [clientId, version])
+  return { feedbackOf: (date: string) => list.find((f) => f.date === date), reload }
 }

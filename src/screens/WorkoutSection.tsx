@@ -4,10 +4,11 @@ import { newId, today } from '../db'
 import { IconChevron, IconClose, IconPlus, IconUsers } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
 import type { WorkoutExercise } from '../types'
-import { doneExercises, fmtSets } from '../workoutStats'
-import { fmtTarget, usePlans } from '../plans'
+import { countDone, doneExercises, fmtSets } from '../workoutStats'
+import { fmtTarget, useFeedback, usePlans } from '../plans'
 import ExercisePicker from './ExercisePicker'
 import ExerciseProgress from './ExerciseProgress'
+import FeedbackLine from './FeedbackLine'
 import PlanSection from './PlanSection'
 import { TechniqueButton } from './TechniqueCard'
 import { catName, DateBar, emptySet, fmtShort, newSets, prevOf, SetsEditor, useWorkouts } from './workoutParts'
@@ -27,6 +28,8 @@ export default function WorkoutSection({
   const [view, setView] = useState<'diary' | 'plan'>('diary')
   const { byClient: plansBy, planOf, reload: reloadPlans } = usePlans([clientId])
   const plan = planOf(clientId, date)
+  const { feedbackOf } = useFeedback(clientId)
+  const feedback = feedbackOf(date)
   const [progress, setProgress] = useState<string | null>(null)
 
   const exercises = exercisesOf(clientId, date)
@@ -54,7 +57,7 @@ export default function WorkoutSection({
       ...exercises,
       ...plan.items
         .filter((i) => !have.has(i.name))
-        .map((i) => ({ id: newId(), name: i.name, category: i.category, sets: Array.from({ length: +i.sets || 1 }, emptySet) })),
+        .map((i) => ({ id: i.id, name: i.name, category: i.category, sets: Array.from({ length: +i.sets || 1 }, emptySet) })),
     ])
   }
   const target = (name: string) => plan?.items.find((i) => i.name === name)
@@ -65,7 +68,7 @@ export default function WorkoutSection({
     commit(exercises.filter((x) => x.id !== e.id))
   }
 
-  const totalSets = exercises.reduce((n, e) => n + e.sets.filter((s) => s.w || s.r).length, 0)
+  const totalSets = countDone(exercises).done
   const history = doneExercises(all)
   const recentDates = [...all].reverse().slice(0, 12)
 
@@ -85,7 +88,7 @@ export default function WorkoutSection({
     return (
       <>
         {switcher}
-        <PlanSection clientId={clientId} plans={plansBy[clientId]} reload={reloadPlans} workouts={all} />
+        <PlanSection clientId={clientId} plans={plansBy[clientId]} reload={reloadPlans} workouts={all} feedbackOf={feedbackOf} />
       </>
     )
 
@@ -106,6 +109,12 @@ export default function WorkoutSection({
               {fmtShort(w.date)}
             </button>
           ))}
+        </div>
+      )}
+
+      {feedback && (
+        <div className="card">
+          <FeedbackLine plan={plan} exercises={exercises} feedback={feedback} />
         </div>
       )}
 

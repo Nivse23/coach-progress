@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { Nav } from '../App'
 import { ago, daysSince, db, type ActivityEvent } from '../db'
-import { IconCamera, IconChevron, IconDumbbell, IconPlus, IconRuler, IconScale, IconShield, IconUsers } from '../icons'
+import { IconCamera, IconCheck, IconChevron, IconDumbbell, IconPlus, IconRuler, IconScale, IconShield, IconUsers } from '../icons'
 import { useCloud } from '../cloud'
 import { lastBackupDate } from '../backup'
 import { tg } from '../telegram'
@@ -15,7 +15,7 @@ interface Row extends Client {
   lastActivity?: string
 }
 
-const feedIcon = { weight: <IconScale />, measure: <IconRuler />, photo: <IconCamera />, workout: <IconDumbbell /> }
+const feedIcon = { weight: <IconScale />, measure: <IconRuler />, photo: <IconCamera />, workout: <IconDumbbell />, feedback: <IconCheck /> }
 
 export default function ClientList({ nav }: { nav: Nav }) {
   const [rows, setRows] = useState<Row[] | null>(null)

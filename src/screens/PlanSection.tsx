@@ -4,7 +4,8 @@ import { addDays, db, today } from '../db'
 import { IconPlus } from '../icons'
 import { fmtDay } from '../plans'
 import { confirmAsk, haptic } from '../telegram'
-import type { Plan, Workout } from '../types'
+import type { Feedback, Plan, Workout } from '../types'
+import FeedbackLine from './FeedbackLine'
 import PlanEditor from './PlanEditor'
 import PlanItems from './PlanItems'
 import PlanRepeat from './PlanRepeat'
@@ -14,11 +15,13 @@ export default function PlanSection({
   plans,
   reload,
   workouts,
+  feedbackOf,
 }: {
   clientId: string
   plans?: Plan[]
   reload: () => void
   workouts: Workout[]
+  feedbackOf: (date: string) => Feedback | undefined
 }) {
   const [editing, setEditing] = useState<{ plan?: Plan } | null>(null)
   const [repeating, setRepeating] = useState<Plan | null>(null)
@@ -44,6 +47,7 @@ export default function PlanSection({
         <h2>{fmtDay(p.date)}</h2>
         {p.date === today() && <span className="tag">сегодня</span>}
       </div>
+      <FeedbackLine plan={p} exercises={workouts.find((w) => w.date === p.date)?.exercises ?? []} feedback={feedbackOf(p.date)} />
       <PlanItems plan={p} />
       <div className="actions" style={{ marginTop: 10 }}>
         {p.date >= today() && (

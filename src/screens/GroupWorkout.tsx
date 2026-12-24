@@ -5,7 +5,7 @@ import { db, newId } from '../db'
 import { IconClose, IconPlus } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
 import type { Client, WorkoutExercise } from '../types'
-import { fmtSets } from '../workoutStats'
+import { countDone, fmtSets } from '../workoutStats'
 import { fmtTarget, usePlans } from '../plans'
 import ExercisePicker from './ExercisePicker'
 import ExerciseProgress from './ExerciseProgress'
@@ -83,7 +83,7 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
         c.id,
         date,
         planOf(c.id, date)!.items.map((i) => ({
-          id: newId(),
+          id: i.id,
           name: i.name,
           category: i.category,
           sets: Array.from({ length: +i.sets || 1 }, emptySet),
@@ -201,7 +201,7 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
           {clients
             .map((c) => {
               const exs = exercisesOf(c.id, date)
-              const sets = exs.reduce((n, e) => n + e.sets.filter((s) => s.w || s.r).length, 0)
+              const sets = countDone(exs).done
               return `${c.firstName}: ${exs.length} упр., ${sets} подх.`
             })
             .join(' · ')}

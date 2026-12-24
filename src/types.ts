@@ -48,6 +48,7 @@ export interface Measurement {
 export interface WorkoutSet {
   w: string // вес, кг
   r: string // повторения
+  done?: boolean // отметка ученика; нет — подход записан тренером
 }
 
 export interface WorkoutExercise {
@@ -83,6 +84,17 @@ export interface Plan {
   date: string // YYYY-MM-DD
   note?: string
   items: PlanItem[]
+}
+
+export type Rating = 'bad' | 'ok' | 'good'
+
+/** Ученик завершил тренировку: оценка и комментарий */
+export interface Feedback {
+  id: string // `${clientId}_${date}`
+  clientId: string
+  date: string // YYYY-MM-DD
+  rating: Rating
+  comment?: string
 }
 
 export interface CustomExercise {

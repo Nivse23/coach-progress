@@ -1,10 +1,11 @@
 // Общие части дневника тренировок: выбор даты, редактор подходов, загрузка/сохранение
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useCloudVersion } from '../cloud'
 import { addDays, db, today } from '../db'
 import { CATEGORIES } from '../exercises'
 import { IconBack, IconChevron, IconClose, IconPlus } from '../icons'
 import type { Workout, WorkoutExercise, WorkoutSet } from '../types'
-import { fmtSets } from '../workoutStats'
+import { fmtSets, isDone } from '../workoutStats'
 
 export const catName = (id: string) => CATEGORIES.find((c) => c.id === id)?.name ?? ''
 export const fmtShort = (d: string) =>
@@ -29,14 +30,29 @@ export function useWorkouts(ids: string[]) {
   const [byClient, setBy] = useState<Record<string, Workout[]>>({})
   const key = ids.join(',')
 
+  const version = useCloudVersion()
+  const edits = useRef(0)
+
+  // Перечитываем и тогда, когда из облака пришли отметки ученика.
+  // Если за время чтения здесь что-то вписали — читаем ещё раз, чтобы не показать старое.
   useEffect(() => {
-    Promise.all(ids.map((id) => db.listWorkouts(id))).then((ls) =>
-      setBy(Object.fromEntries(ids.map((id, i) => [id, ls[i]]))),
-    )
-  }, [key])
+    let live = true
+    const load = async () => {
+      const at = edits.current
+      const ls = await Promise.all(ids.map((id) => db.listWorkouts(id)))
+      if (!live) return
+      if (at !== edits.current) return void load()
+      setBy(Object.fromEntries(ids.map((id, i) => [id, ls[i]])))
+    }
+    void load()
+    return () => {
+      live = false
+    }
+  }, [key, version])
 
   // Сохраняем при каждом изменении; пустую тренировку удаляем
   function commit(clientId: string, date: string, exs: WorkoutExercise[]) {
+    edits.current++
     const w: Workout = { id: `${clientId}_${date}`, clientId, date, exercises: exs }
     setBy((s) => {
       const rest = (s[clientId] ?? []).filter((x) => x.date !== date)
@@ -81,7 +97,8 @@ export function SetsEditor({
   onChange: (sets: WorkoutSet[]) => void
 }) {
   const setVal = (i: number, key: 'w' | 'r', v: string) =>
-    onChange(sets.map((s, j) => (j === i ? { ...s, [key]: v } : s)))
+    // Тренер правит подход — дальше он считается сделанным по вписанным числам
+    onChange(sets.map((s, j) => (j === i ? { w: s.w, r: s.r, [key]: v } : s)))
 
   return (
     <>
@@ -94,7 +111,7 @@ export function SetsEditor({
         </div>
         {sets.map((s, i) => (
           <div key={i} className="set-row">
-            <span className="set-n">{i + 1}</span>
+            <span className="set-n">{s.done && isDone(s) ? '✓' : i + 1}</span>
             <input
               inputMode="decimal"
               placeholder={prev?.[i]?.w || '—'}
@@ -113,7 +130,7 @@ export function SetsEditor({
           </div>
         ))}
       </div>
-      <button className="btn small block" onClick={() => onChange([...sets, { ...(sets.at(-1) ?? emptySet()) }])}>
+      <button className="btn small block" onClick={() => onChange([...sets, { w: sets.at(-1)?.w ?? '', r: sets.at(-1)?.r ?? '' }])}>
         <IconPlus /> Подход
       </button>
     </>

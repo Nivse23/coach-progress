@@ -110,11 +110,36 @@ await ok('ученик видит только своё и без заметок
   assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'GET' })).status, 200)
   assert.equal((await call(ann, `/api/photo/pb-${run}`, null, { method: 'GET' })).status, 404)
 })
-await ok('ученик ничего не меняет', async () => {
-  assert.equal((await call(ann, '/api/sync', { since: 0, changes: [ch('weights', `x-${run}`, { clientId: A, date: '2026-01-01', weightKg: 1 })] })).status, 403)
-  assert.equal((await call(ann, '/api/sync', { changes: [ch('plans', `${A}_2026-01-02`)] })).status, 403)
+await ok('ученик не может изменить чужое, программу, карточку и старые дни', async () => {
+  const day = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10)
+  const before = JSON.stringify((await drain(COACH, 0)).records)
+  const w = (c, d) => ch('workouts', `${c}_${d}`, { clientId: c, date: d, exercises: [{ id: 'x', name: 'Взлом', sets: [] }] })
+  const r = await call(ann, '/api/sync', { changes: [
+    ch('weights', `x-${run}`, { clientId: A, date: day(0), weightKg: 1 }),
+    ch('clients', A, { firstName: 'Взлом' }), ch('clients', A), ch('plans', `${A}_2026-01-02`), ch('photos', `pa-${run}`),
+    ch('plans', `${A}_${day(0)}`, { clientId: A, date: day(0), items: [] }),
+    w(B, day(0)), w(A, day(-20)), w(A, day(5)), ch('workouts', `${A}_2026-01-01`),
+    ch('workouts', `${B}_${day(0)}`, { clientId: A, date: day(0), exercises: [{}] }),
+    ch('feedback', `${A}_${day(0)}`, { clientId: A, date: day(0), rating: 'hack' }), null,
+  ] })
+  assert.equal(r.status, 200)
+  assert.equal(JSON.stringify((await drain(COACH, 0)).records), before)
   assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'PUT', type: 'image/jpeg', raw: 'x' })).status, 403)
   for (const p of ['/api/invite', '/api/revoke', '/api/access']) assert.equal((await call(ann, p, { clientId: A })).status, 403)
+})
+await ok('ученик записывает свою тренировку и оценку, лишние поля отбрасываются', async () => {
+  const d = new Date().toISOString().slice(0, 10), id = `${A}_${d}`
+  const since = (await drain(COACH, 0)).cursor
+  await call(ann, '/api/sync', { changes: [
+    ch('workouts', id, { clientId: A, date: d, evil: 1, exercises: [{ id: 'e', name: 'Присед', category: 'quads', evil: 2, sets: [{ w: '60', r: '9', done: true, evil: 3 }, { w: 5, r: 'x'.repeat(99) }] }] }),
+    ch('feedback', id, { clientId: A, date: d, rating: 'good', comment: 'Легко', evil: 4 }),
+  ] })
+  const r = (await drain(COACH, since)).records
+  assert.deepEqual(r.map((x) => x.data), [
+    { id, clientId: A, date: d, exercises: [{ id: 'e', name: 'Присед', category: 'quads', sets: [{ w: '60', r: '9', done: true }, { w: '', r: 'x'.repeat(12) }] }] },
+    { id, clientId: A, date: d, rating: 'good', comment: 'Легко' },
+  ])
+  assert.ok(!JSON.stringify((await drain(bob, 0)).records).includes('Легко'))
 })
 await ok('побеждает поздняя правка, проигравший получает верную версию', async () => {
   const id = `wa-${run}`

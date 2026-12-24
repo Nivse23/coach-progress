@@ -2,16 +2,18 @@
 //
 // Кто обращается, решает только подпись Telegram, проверенная в index.js:
 //   тренер (ID из ALLOWED_IDS) — читает и меняет свои записи;
-//   ученик (есть в members)    — только читает записи своей карточки, без заметок тренера;
+//   ученик (есть в members)    — читает записи своей карточки (без заметок тренера),
+//                                записывает только свои тренировки за последние дни и их оценку;
 //   остальные                  — ничего, пока не откроют приглашение.
 
-const STORES = ['clients', 'weights', 'photos', 'measurements', 'workouts', 'plans', 'exercises']
+const STORES = ['clients', 'weights', 'photos', 'measurements', 'workouts', 'plans', 'feedback', 'exercises']
 const ID = /^[\w-]{1,100}$/
 const PAGE = 300
 const MAX_CHANGES = 200
 const MAX_SYNC_BYTES = 1_000_000
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const INVITE_DAYS = 7
+const STUDENT_DAYS = 14 // за сколько прошедших дней ученик может дослать тренировку
 
 class ApiError extends Error {
   constructor(status, code, message) {
@@ -101,6 +103,40 @@ function cleanChange(c, now) {
   return { store: c.store, id: c.id, at, deleted: 0, clientId, data: d }
 }
 
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '')
+
+/**
+ * Изменения от ученика: собираем запись заново только из разрешённых полей.
+ * Чужие карточки, другие виды записей, удаления и старые даты пропускаем молча —
+ * ошибка остановила бы у ученика всю синхронизацию.
+ */
+function studentChange(c, clientId, now) {
+  const d = c?.data
+  if (!d || c.deleted || !['workouts', 'feedback'].includes(c.store)) return null
+  if (d.clientId !== clientId || !/^\d{4}-\d\d-\d\d$/.test(d.date) || c.id !== `${clientId}_${d.date}`) return null
+  const age = (now - Date.parse(d.date)) / 86400_000
+  if (!(age > -2 && age < STUDENT_DAYS)) return null
+
+  const base = { id: c.id, clientId, date: d.date }
+  if (c.store === 'feedback') {
+    if (!['bad', 'ok', 'good'].includes(d.rating)) return null
+    const comment = str(d.comment, 1000)
+    return { ...c, data: { ...base, rating: d.rating, ...(comment ? { comment } : {}) } }
+  }
+  if (!Array.isArray(d.exercises) || !d.exercises.length) return null
+  const exercises = d.exercises.slice(0, 40).map((e) => ({
+    id: str(e?.id, 100),
+    name: str(e?.name, 200),
+    category: str(e?.category, 50),
+    sets: (Array.isArray(e?.sets) ? e.sets : []).slice(0, 30).map((s) => ({
+      w: str(s?.w, 12),
+      r: str(s?.r, 12),
+      ...(typeof s?.done === 'boolean' ? { done: s.done } : {}),
+    })),
+  }))
+  return { ...c, data: { ...base, exercises } }
+}
+
 async function push(env, coachId, changes) {
   const now = Date.now()
   const list = changes.map((c) => cleanChange(c, now))
@@ -157,8 +193,9 @@ async function sync(request, env, who) {
   const changes = body.changes ?? []
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) fail(400, 'bad_request', 'Неверный запрос')
   if (changes.length) {
-    if (who.role !== 'trainer') fail(403, 'read_only', 'Менять эти данные может только тренер')
-    await push(env, who.coachId, changes)
+    const allowed =
+      who.role === 'trainer' ? changes : changes.map((c) => studentChange(c, who.clientId, Date.now())).filter(Boolean)
+    if (allowed.length) await push(env, who.coachId, allowed)
   }
   const since = Number.isSafeInteger(body.since) && body.since > 0 ? body.since : 0
   return pull(env, who, since)

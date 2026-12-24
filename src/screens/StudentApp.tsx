@@ -1,10 +1,10 @@
-// Кабинет ученика: программа и свой прогресс (только просмотр) и библиотека техники
+// Кабинет ученика: выполнение программы, свой прогресс и библиотека техники
 import { useEffect, useState } from 'react'
 import { useCloud } from '../cloud'
-import { db, today } from '../db'
+import { addDays, db, today } from '../db'
 import { IconChevron, IconDumbbell, IconUser } from '../icons'
-import { fmtDay, usePlans } from '../plans'
-import type { Client, Plan, WeightEntry, Workout } from '../types'
+import { fmtDay, useFeedback, usePlans } from '../plans'
+import type { Client, Plan, WeightEntry, Workout, WorkoutExercise } from '../types'
 import { doneExercises, fmtSets } from '../workoutStats'
 import ClientStats from './ClientStats'
 import ExerciseProgress from './ExerciseProgress'
@@ -12,27 +12,63 @@ import Exercises from './Exercises'
 import MeasureSection from './MeasureSection'
 import PhotoSection from './PhotoSection'
 import PlanItems from './PlanItems'
+import StudentDay from './StudentDay'
 import { TechniqueButton } from './TechniqueCard'
 import WeightSection from './WeightSection'
-import { catName, fmtShort } from './workoutParts'
+import { catName, fmtShort, useWorkouts } from './workoutParts'
 
-/** Что назначено: сегодня и дальше */
-function StudentPlan({ plans }: { plans: Plan[] }) {
+/** Сегодняшняя тренировка и то, что назначено дальше */
+function StudentPlan({
+  clientId,
+  plans,
+  exercisesOf,
+  onChange,
+}: {
+  clientId: string
+  plans: Plan[]
+  exercisesOf: (date: string) => WorkoutExercise[]
+  onChange: (date: string, exs: WorkoutExercise[]) => void
+}) {
+  const { feedbackOf, reload } = useFeedback(clientId)
   const [open, setOpen] = useState(false)
-  const now = plans.find((p) => p.date === today())
-  const next = plans.filter((p) => p.date > today())
+  const [late, setLate] = useState(false)
+  const now = today()
+  const yesterday = addDays(now, -1)
+  const planOf = (d: string) => plans.find((p) => p.date === d)
+  const next = plans.filter((p) => p.date > now)
+  // Вчера назначали, но ученик не завершил — можно дозаполнить
+  const missed = !!planOf(yesterday) && !feedbackOf(yesterday)
+
+  const day = (date: string, title: string) => (
+    <StudentDay
+      key={date + (feedbackOf(date) ? '+' : '')}
+      clientId={clientId}
+      date={date}
+      title={title}
+      plan={planOf(date)}
+      saved={exercisesOf(date)}
+      feedback={feedbackOf(date)}
+      onChange={(exs) => onChange(date, exs)}
+      onFeedback={reload}
+    />
+  )
+
   return (
     <>
-      {now ? (
-        <section className="card plan-today">
-          <div className="eyebrow accent">Тренировка на сегодня</div>
-          <h2>{fmtDay(now.date)}</h2>
-          <PlanItems plan={now} />
-        </section>
+      {missed && !late && (
+        <button className="btn block" style={{ marginBottom: 12 }} onClick={() => setLate(true)}>
+          Вчерашняя тренировка не завершена · Заполнить
+        </button>
+      )}
+      {late && day(yesterday, 'Вчерашняя тренировка')}
+      {planOf(now) || exercisesOf(now).length ? (
+        day(now, 'Тренировка на сегодня')
       ) : (
         <div className="card center">
           <b>На сегодня тренировка не назначена</b>
-          <div className="muted small">{next.length ? `Следующая: ${fmtDay(next[0].date).toLowerCase()}` : 'Она появится здесь, когда тренер её назначит'}</div>
+          <div className="muted small">
+            {next.length ? `Следующая: ${fmtDay(next[0].date).toLowerCase()}` : 'Она появится здесь, когда тренер её назначит'}
+          </div>
         </div>
       )}
       {next.length > 0 && (
@@ -55,17 +91,19 @@ function StudentWorkouts({ workouts }: { workouts: Workout[] }) {
   const [progress, setProgress] = useState<string | null>(null)
   const [shown, setShown] = useState(5)
   const history = doneExercises(workouts)
-  // Сегодняшнюю заготовку без единого подхода ещё не считаем выполненной
-  const recent = workouts.filter((w) => w.date < today() || w.exercises.some((e) => fmtSets(e.sets))).reverse()
+  // Сегодняшняя тренировка показана выше, здесь — прошедшие
+  const recent = workouts.filter((w) => w.date < today()).reverse()
 
-  if (!recent.length) return <p className="muted center small">Выполненных тренировок пока нет.</p>
+  if (!recent.length && !history.length) return <p className="muted center small">Выполненных тренировок пока нет.</p>
 
   return (
     <>
-      <div className="section-head">
-        <h2>Выполненные</h2>
-        <span className="muted small">{recent.length}</span>
-      </div>
+      {recent.length > 0 && (
+        <div className="section-head">
+          <h2>Выполненные</h2>
+          <span className="muted small">{recent.length}</span>
+        </div>
+      )}
       {recent.slice(0, shown).map((w) => (
         <section key={w.id} className="card">
           <h2>{fmtDay(w.date)}</h2>
@@ -122,18 +160,18 @@ function StudentHome() {
   const cloud = useCloud()
   const [client, setClient] = useState<Client | null>(null)
   const [weights, setWeights] = useState<WeightEntry[]>([])
-  const [workouts, setWorkouts] = useState<Workout[]>([])
   const [tab, setTab] = useState<Tab>('workouts')
-  const { byClient } = usePlans(client ? [client.id] : [])
+  const ids = client ? [client.id] : []
+  const { byClient } = usePlans(ids)
+  const { byClient: workoutsBy, commit, exercisesOf } = useWorkouts(ids)
 
   useEffect(() => {
     ;(async () => {
       const c = (await db.listClients())[0]
       if (!c) return
-      const [w, t] = await Promise.all([db.listWeights(c.id), db.listWorkouts(c.id)])
+      const w = await db.listWeights(c.id)
       setClient(c)
       setWeights(w)
-      setWorkouts(t)
     })()
   }, [cloud.version])
 
@@ -164,8 +202,13 @@ function StudentHome() {
       </div>
       {tab === 'workouts' && (
         <>
-          <StudentPlan plans={byClient[client.id] ?? []} />
-          <StudentWorkouts workouts={workouts} />
+          <StudentPlan
+            clientId={client.id}
+            plans={byClient[client.id] ?? []}
+            exercisesOf={(d) => exercisesOf(client.id, d)}
+            onChange={(d, exs) => commit(client.id, d, exs)}
+          />
+          <StudentWorkouts workouts={workoutsBy[client.id] ?? []} />
         </>
       )}
       {tab === 'weight' && <WeightSection clientId={client.id} weights={weights} onChange={() => {}} readOnly />}

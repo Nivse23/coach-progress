@@ -3,7 +3,7 @@ import writeXlsxFile, { type Row, type Sheet } from 'write-excel-file/browser'
 import { db } from './db'
 import { CATEGORIES } from './exercises'
 import { MEASURE_FIELDS, type Client } from './types'
-import { doneExercises, exerciseProgress, parseNum } from './workoutStats'
+import { doneExercises, exerciseProgress, isDone, parseNum } from './workoutStats'
 
 type FileContent = File | Blob | ArrayBuffer
 
@@ -44,7 +44,7 @@ export async function buildClientXlsx(client: Client): Promise<{ blob: Blob; fil
   for (const w of [...workouts].reverse())
     for (const e of w.exercises)
       e.sets.forEach((s, i) => {
-        if (!s.w.trim() && !s.r.trim()) return
+        if (!isDone(s) || (!s.w.trim() && !s.r.trim())) return
         training.push([date(w.date), catName(e.category), e.name, i + 1, num(s.w), num(s.r)])
       })
 
