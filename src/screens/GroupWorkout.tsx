@@ -6,6 +6,7 @@ import { IconClose, IconPlus } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
 import type { Client, WorkoutExercise } from '../types'
 import { fmtSets } from '../workoutStats'
+import { fmtTarget, usePlans } from '../plans'
 import ExercisePicker from './ExercisePicker'
 import ExerciseProgress from './ExerciseProgress'
 import { TechniqueButton } from './TechniqueCard'
@@ -19,6 +20,7 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
   const [picker, setPicker] = useState(false)
   const [progress, setProgress] = useState<{ clientId: string; name: string } | null>(null)
   const { byClient, commit, exercisesOf } = useWorkouts(ids)
+  const { planOf } = usePlans(ids)
 
   useEffect(() => {
     Promise.all(ids.map((id) => db.getClient(id))).then((cs) => setClients(cs.filter((c): c is Client => !!c)))
@@ -72,6 +74,23 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
     }
   }
 
+  // Каждому — его собственная программа на этот день
+  const planned = names.length === 0 ? clients.filter((c) => planOf(c.id, date)) : []
+  function fillFromPlans() {
+    haptic('success')
+    for (const c of planned)
+      commit(
+        c.id,
+        date,
+        planOf(c.id, date)!.items.map((i) => ({
+          id: newId(),
+          name: i.name,
+          category: i.category,
+          sets: Array.from({ length: +i.sets || 1 }, emptySet),
+        })),
+      )
+  }
+
   // Упражнение отмечено «добавлено» в каталоге, только если оно есть у всех
   const addedForAll = new Set(names.filter((n) => clients.every((c) => exOf(c.id, n.name))).map((n) => n.name))
 
@@ -104,7 +123,12 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
             Упражнения добавятся сразу всем ученикам
           </p>
           <div className="form">
-            <button className="btn primary block" onClick={() => setPicker(true)}>
+            {planned.length > 0 && (
+              <button className="btn primary block" onClick={fillFromPlans}>
+                Заполнить по программе: {planned.map((c) => c.firstName).join(', ')}
+              </button>
+            )}
+            <button className={planned.length ? 'btn block' : 'btn primary block'} onClick={() => setPicker(true)}>
               <IconPlus /> Добавить упражнение
             </button>
             {canRepeat && (
@@ -132,12 +156,14 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
           {clients.map((c) => {
             const ex = exOf(c.id, name)
             const prev = prevOf(listOf(c.id), date, name)
+            const goal = planOf(c.id, date)?.items.find((i) => i.name === name)
             return (
               <div key={c.id} className="person">
                 <div className="person-head">
                   <span className="avatar mini">{initials(c)}</span>
                   <div className="grow">
                     <b>{c.firstName}</b>
+                    {goal && <div className="plan-target">План: {fmtTarget(goal)}</div>}
                     {prev && <div className="muted small">Прошлый раз: {fmtSets(prev.sets)}</div>}
                   </div>
                   {ex && (

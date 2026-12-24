@@ -5,7 +5,7 @@
 //   ученик (есть в members)    — только читает записи своей карточки, без заметок тренера;
 //   остальные                  — ничего, пока не откроют приглашение.
 
-const STORES = ['clients', 'weights', 'photos', 'measurements', 'workouts', 'exercises']
+const STORES = ['clients', 'weights', 'photos', 'measurements', 'workouts', 'plans', 'exercises']
 const ID = /^[\w-]{1,100}$/
 const PAGE = 300
 const MAX_CHANGES = 200

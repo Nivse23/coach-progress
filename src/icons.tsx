@@ -54,6 +54,11 @@ export const IconBack = () => (
     <path d="m15 6-6 6 6 6" />
   </svg>
 )
+export const IconUp = () => (
+  <svg {...base}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+)
 export const IconClose = () => (
   <svg {...base}>
     <path d="M6 6l12 12M18 6 6 18" />

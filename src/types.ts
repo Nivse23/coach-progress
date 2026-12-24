@@ -65,6 +65,26 @@ export interface Workout {
   exercises: WorkoutExercise[]
 }
 
+/** Назначенное упражнение. Числа храним как введённый текст: повторы бывают «8–10» */
+export interface PlanItem {
+  id: string
+  name: string
+  category: string
+  sets: string
+  reps: string
+  weight: string // кг, может быть пустым
+  note?: string
+}
+
+/** Тренировка, назначенная ученику на день */
+export interface Plan {
+  id: string // `${clientId}_${date}`
+  clientId: string
+  date: string // YYYY-MM-DD
+  note?: string
+  items: PlanItem[]
+}
+
 export interface CustomExercise {
   id: string
   category: string

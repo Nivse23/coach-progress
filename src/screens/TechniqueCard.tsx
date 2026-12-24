@@ -1,7 +1,7 @@
 // Карточка техники: видео с двумя ракурсами, мышцы, шаги и частые ошибки
 import { useEffect, useRef, useState } from 'react'
 import { hasTechnique, TECHNIQUE, videoUrl } from '../technique'
-import { setBackButton } from '../telegram'
+import { useBack } from '../useBack'
 
 function TechniqueVideo({ url }: { url: string }) {
   const ref = useRef<HTMLVideoElement>(null)
@@ -63,9 +63,7 @@ const Block = ({ title, items, bad }: { title: string; items: string[]; bad?: bo
 )
 
 export default function TechniqueCard({ name, onClose }: { name: string; onClose: () => void }) {
-  const close = useRef(onClose)
-  close.current = onClose
-  useEffect(() => setBackButton(() => close.current()), [])
+  useBack(onClose)
 
   // Пока карточка открыта, страница под ней не прокручивается
   useEffect(() => {

@@ -5,8 +5,10 @@ import { IconChevron, IconClose, IconPlus, IconUsers } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
 import type { WorkoutExercise } from '../types'
 import { doneExercises, fmtSets } from '../workoutStats'
+import { fmtTarget, usePlans } from '../plans'
 import ExercisePicker from './ExercisePicker'
 import ExerciseProgress from './ExerciseProgress'
+import PlanSection from './PlanSection'
 import { TechniqueButton } from './TechniqueCard'
 import { catName, DateBar, emptySet, fmtShort, newSets, prevOf, SetsEditor, useWorkouts } from './workoutParts'
 
@@ -22,6 +24,9 @@ export default function WorkoutSection({
   const all = byClient[clientId] ?? []
   const [date, setDate] = useState(today())
   const [picker, setPicker] = useState(false)
+  const [view, setView] = useState<'diary' | 'plan'>('diary')
+  const { byClient: plansBy, planOf, reload: reloadPlans } = usePlans([clientId])
+  const plan = planOf(clientId, date)
   const [progress, setProgress] = useState<string | null>(null)
 
   const exercises = exercisesOf(clientId, date)
@@ -40,6 +45,21 @@ export default function WorkoutSection({
     commit(lastWorkout.exercises.map((e) => ({ ...e, id: newId(), sets: e.sets.map(emptySet) })))
   }
 
+  // Переносим назначенные упражнения в дневник: подходы пустые, цель видна рядом
+  function fillFromPlan() {
+    if (!plan) return
+    haptic('success')
+    const have = new Set(exercises.map((e) => e.name))
+    commit([
+      ...exercises,
+      ...plan.items
+        .filter((i) => !have.has(i.name))
+        .map((i) => ({ id: newId(), name: i.name, category: i.category, sets: Array.from({ length: +i.sets || 1 }, emptySet) })),
+    ])
+  }
+  const target = (name: string) => plan?.items.find((i) => i.name === name)
+  const missing = plan?.items.filter((i) => !exercises.some((e) => e.name === i.name)).length ?? 0
+
   async function removeEx(e: WorkoutExercise) {
     if (fmtSets(e.sets) && !(await confirmAsk(`Убрать «${e.name}» из тренировки?`))) return
     commit(exercises.filter((x) => x.id !== e.id))
@@ -51,8 +71,27 @@ export default function WorkoutSection({
 
   if (progress) return <ExerciseProgress name={progress} workouts={all} onClose={() => setProgress(null)} />
 
+  const switcher = (
+    <div className="segmented">
+      <button className={view === 'diary' ? 'active' : ''} onClick={() => setView('diary')}>
+        Дневник
+      </button>
+      <button className={view === 'plan' ? 'active' : ''} onClick={() => setView('plan')}>
+        Программа
+      </button>
+    </div>
+  )
+  if (view === 'plan')
+    return (
+      <>
+        {switcher}
+        <PlanSection clientId={clientId} plans={plansBy[clientId]} reload={reloadPlans} workouts={all} />
+      </>
+    )
+
   return (
     <>
+      {switcher}
       <DateBar date={date} setDate={setDate} />
 
       {recentDates.length > 0 && (
@@ -73,10 +112,15 @@ export default function WorkoutSection({
       {exercises.length === 0 && (
         <div className="card center">
           <p className="muted" style={{ marginTop: 0 }}>
-            На этот день тренировки нет
+            {plan ? `По программе назначено упражнений: ${plan.items.length}` : 'На этот день тренировки нет'}
           </p>
           <div className="form">
-            <button className="btn primary block" onClick={() => setPicker(true)}>
+            {plan && (
+              <button className="btn primary block" onClick={fillFromPlan}>
+                Заполнить по программе
+              </button>
+            )}
+            <button className={plan ? 'btn block' : 'btn primary block'} onClick={() => setPicker(true)}>
               <IconPlus /> Добавить упражнение
             </button>
             {lastWorkout && (
@@ -111,6 +155,7 @@ export default function WorkoutSection({
               <div className="grow" onClick={() => setProgress(e.name)} style={{ cursor: 'pointer' }}>
                 <div className="eyebrow">{catName(e.category)}</div>
                 <div className="ex-name">{e.name}</div>
+                {target(e.name) && <div className="plan-target">План: {fmtTarget(target(e.name)!)}</div>}
                 {prev && <div className="muted small">Прошлый раз: {fmtSets(prev.sets)}</div>}
               </div>
               <button className="icon" onClick={() => removeEx(e)} aria-label="Убрать упражнение">
@@ -127,6 +172,12 @@ export default function WorkoutSection({
           </div>
         )
       })}
+
+      {exercises.length > 0 && missing > 0 && (
+        <button className="btn block" style={{ marginBottom: 12 }} onClick={fillFromPlan}>
+          Добавить остальное из программы · {missing}
+        </button>
+      )}
 
       {exercises.length > 0 && (
         <button className="btn primary block" onClick={() => setPicker(true)}>

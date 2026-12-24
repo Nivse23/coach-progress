@@ -1,10 +1,10 @@
 // Слой хранения данных.
 // IndexedDB: рабочая копия данных на устройстве, где открыт Telegram.
 // Каждая правка попадает ещё и в очередь outbox — оттуда её забирает облако (cloud.ts).
-import type { Client, CustomExercise, Measurement, Photo, WeightEntry, Workout } from './types'
+import type { Client, CustomExercise, Measurement, Photo, Plan, WeightEntry, Workout } from './types'
 
 let dbName = 'fit-trainer'
-const DB_VERSION = 4
+const DB_VERSION = 5
 
 /** У ученика своя база: на одном телефоне данные тренера и ученика не смешиваются. Вызывать до первого обращения. */
 export function openStudentDb(tgId: number) {
@@ -37,6 +37,11 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore('photoQueue', { keyPath: 'id' }) // фото, которые ещё не скачаны
         db.createObjectStore('meta') // служебное: включено ли облако, докуда синхронизировано
       }
+      if (e.oldVersion < 5) {
+        db.createObjectStore('plans', { keyPath: 'id' }).createIndex('clientId', 'clientId')
+        // Прежняя версия могла пропустить программы из облака — перечитываем его с начала
+        req.transaction!.objectStore('meta').delete('cursor')
+      }
     }
     req.onsuccess = () => {
       // Не мешаем обновлению базы, если приложение открыто ещё где-то
@@ -53,8 +58,8 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-type StoreName = 'clients' | 'weights' | 'photos' | 'exercises' | 'measurements' | 'workouts'
-type ClientStore = 'weights' | 'photos' | 'measurements' | 'workouts'
+type StoreName = 'clients' | 'weights' | 'photos' | 'exercises' | 'measurements' | 'workouts' | 'plans'
+type ClientStore = 'weights' | 'photos' | 'measurements' | 'workouts' | 'plans'
 
 /** Событие в ленте активности ученика */
 export interface ActivityEvent {
@@ -128,7 +133,7 @@ async function del(name: StoreName, id: string) {
   notifyChange()
 }
 
-export const ALL_STORES: StoreName[] = ['clients', 'weights', 'photos', 'exercises', 'measurements', 'workouts']
+export const ALL_STORES: StoreName[] = ['clients', 'weights', 'photos', 'exercises', 'measurements', 'workouts', 'plans']
 
 /** Все записи всех таблиц — для резервной копии */
 export async function dumpAll(): Promise<Record<StoreName, unknown[]>> {
@@ -321,6 +326,7 @@ export const db = {
     for (const p of await byClient<Photo>('photos', id)) await del('photos', p.id)
     for (const m of await byClient<Measurement>('measurements', id)) await del('measurements', m.id)
     for (const w of await byClient<Workout>('workouts', id)) await del('workouts', w.id)
+    for (const p of await byClient<Plan>('plans', id)) await del('plans', p.id)
     await del('clients', id)
   },
 
@@ -328,6 +334,11 @@ export const db = {
   listWorkouts: async (clientId: string) => (await byClient<Workout>('workouts', clientId)).sort(byDate),
   saveWorkout: (w: Workout) => put('workouts', w),
   deleteWorkout: (id: string) => del('workouts', id),
+
+  // Программа: назначенные тренировки
+  listPlans: async (clientId: string) => (await byClient<Plan>('plans', clientId)).sort(byDate),
+  savePlan: (p: Plan) => put('plans', p),
+  deletePlan: (id: string) => del('plans', id),
 
   // Замеры тела
   listMeasurements: async (clientId: string) => (await byClient<Measurement>('measurements', clientId)).sort(byDate),

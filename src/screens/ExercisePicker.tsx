@@ -5,6 +5,7 @@ import { CATEGORIES } from '../exercises'
 import { IconClose } from '../icons'
 import { haptic } from '../telegram'
 import type { CustomExercise } from '../types'
+import { useBack } from '../useBack'
 import { TechniqueButton } from './TechniqueCard'
 
 export default function ExercisePicker({
@@ -16,6 +17,7 @@ export default function ExercisePicker({
   onAdd: (name: string, category: string) => void
   onClose: () => void
 }) {
+  useBack(onClose)
   const [cat, setCat] = useState(CATEGORIES[0].id)
   const [q, setQ] = useState('')
   const [custom, setCustom] = useState<CustomExercise[]>([])

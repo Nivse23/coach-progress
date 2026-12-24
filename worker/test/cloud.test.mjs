@@ -55,12 +55,14 @@ await ok('тренер загружает и получает записи', asy
     ch('workouts', `${A}_2026-01-01`, { clientId: A, date: '2026-01-01', exercises: [{ name: 'Жим "лёжа"' }] }),
     ch('photos', `pa-${run}`, { clientId: A, date: '2026-01-01' }),
     ch('photos', `pb-${run}`, { clientId: B, date: '2026-01-01' }),
+    ch('plans', `${A}_2026-01-02`, { clientId: A, date: '2026-01-02', items: [{ name: 'Присед', sets: '4', reps: '8–10', weight: '60' }] }),
+    ch('plans', `${B}_2026-01-02`, { clientId: B, date: '2026-01-02', items: [] }),
     ch('exercises', `e-${run}`, { category: 'chest', name: 'Своё' }),
   ] })
   assert.equal(r.status, 200, JSON.stringify(r.body))
-  assert.equal(r.body.records.length, 8)
+  assert.equal(r.body.records.length, 10)
   assert.equal(r.body.records.find((x) => x.store === 'workouts').data.exercises[0].name, 'Жим "лёжа"')
-  assert.equal(r.body.cursor, start + 8)
+  assert.equal(r.body.cursor, start + 10)
   cur = r.body.cursor
 })
 await ok('другой тренер не видит чужих записей', async () => {
@@ -102,13 +104,15 @@ await ok('два человека одновременно по одной сс�
 await ok('ученик видит только своё и без заметок', async () => {
   const r = await drain(ann, 0)
   const s = JSON.stringify(r.records)
-  assert.deepEqual(r.records.map((x) => x.store).sort(), ['clients', 'photos', 'weights', 'workouts'])
+  assert.deepEqual(r.records.map((x) => x.store).sort(), ['clients', 'photos', 'plans', 'weights', 'workouts'])
+  assert.equal(r.records.find((x) => x.store === 'plans').data.items[0].reps, '8–10')
   assert.ok(!s.includes('СЕКРЕТ') && !s.includes(B) && !s.includes('Своё'))
   assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'GET' })).status, 200)
   assert.equal((await call(ann, `/api/photo/pb-${run}`, null, { method: 'GET' })).status, 404)
 })
 await ok('ученик ничего не меняет', async () => {
   assert.equal((await call(ann, '/api/sync', { since: 0, changes: [ch('weights', `x-${run}`, { clientId: A, date: '2026-01-01', weightKg: 1 })] })).status, 403)
+  assert.equal((await call(ann, '/api/sync', { changes: [ch('plans', `${A}_2026-01-02`)] })).status, 403)
   assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'PUT', type: 'image/jpeg', raw: 'x' })).status, 403)
   for (const p of ['/api/invite', '/api/revoke', '/api/access']) assert.equal((await call(ann, p, { clientId: A })).status, 403)
 })

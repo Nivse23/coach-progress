@@ -1,34 +1,71 @@
-// Кабинет ученика: свой прогресс (только просмотр) и библиотека техники
+// Кабинет ученика: программа и свой прогресс (только просмотр) и библиотека техники
 import { useEffect, useState } from 'react'
 import { useCloud } from '../cloud'
-import { db } from '../db'
+import { db, today } from '../db'
 import { IconChevron, IconDumbbell, IconUser } from '../icons'
-import type { Client, WeightEntry, Workout } from '../types'
+import { fmtDay, usePlans } from '../plans'
+import type { Client, Plan, WeightEntry, Workout } from '../types'
 import { doneExercises, fmtSets } from '../workoutStats'
 import ClientStats from './ClientStats'
 import ExerciseProgress from './ExerciseProgress'
 import Exercises from './Exercises'
 import MeasureSection from './MeasureSection'
 import PhotoSection from './PhotoSection'
+import PlanItems from './PlanItems'
 import { TechniqueButton } from './TechniqueCard'
 import WeightSection from './WeightSection'
 import { catName, fmtShort } from './workoutParts'
 
-const fmtDay = (d: string) => {
-  const s = new Date(d + 'T00:00').toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })
-  return s[0].toUpperCase() + s.slice(1)
+/** Что назначено: сегодня и дальше */
+function StudentPlan({ plans }: { plans: Plan[] }) {
+  const [open, setOpen] = useState(false)
+  const now = plans.find((p) => p.date === today())
+  const next = plans.filter((p) => p.date > today())
+  return (
+    <>
+      {now ? (
+        <section className="card plan-today">
+          <div className="eyebrow accent">Тренировка на сегодня</div>
+          <h2>{fmtDay(now.date)}</h2>
+          <PlanItems plan={now} />
+        </section>
+      ) : (
+        <div className="card center">
+          <b>На сегодня тренировка не назначена</b>
+          <div className="muted small">{next.length ? `Следующая: ${fmtDay(next[0].date).toLowerCase()}` : 'Она появится здесь, когда тренер её назначит'}</div>
+        </div>
+      )}
+      {next.length > 0 && (
+        <button className="btn block" style={{ marginBottom: 12 }} onClick={() => setOpen((v) => !v)}>
+          {open ? 'Скрыть следующие' : `Следующие тренировки · ${next.length}`}
+        </button>
+      )}
+      {open &&
+        next.map((p) => (
+          <section key={p.id} className="card">
+            <h2>{fmtDay(p.date)}</h2>
+            <PlanItems plan={p} />
+          </section>
+        ))}
+    </>
+  )
 }
 
 function StudentWorkouts({ workouts }: { workouts: Workout[] }) {
   const [progress, setProgress] = useState<string | null>(null)
   const [shown, setShown] = useState(5)
   const history = doneExercises(workouts)
-  const recent = [...workouts].reverse()
+  // Сегодняшнюю заготовку без единого подхода ещё не считаем выполненной
+  const recent = workouts.filter((w) => w.date < today() || w.exercises.some((e) => fmtSets(e.sets))).reverse()
 
-  if (!workouts.length) return <p className="muted center small">Тренировок пока нет. Они появятся, когда тренер их запишет.</p>
+  if (!recent.length) return <p className="muted center small">Выполненных тренировок пока нет.</p>
 
   return (
     <>
+      <div className="section-head">
+        <h2>Выполненные</h2>
+        <span className="muted small">{recent.length}</span>
+      </div>
       {recent.slice(0, shown).map((w) => (
         <section key={w.id} className="card">
           <h2>{fmtDay(w.date)}</h2>
@@ -87,6 +124,7 @@ function StudentHome() {
   const [weights, setWeights] = useState<WeightEntry[]>([])
   const [workouts, setWorkouts] = useState<Workout[]>([])
   const [tab, setTab] = useState<Tab>('workouts')
+  const { byClient } = usePlans(client ? [client.id] : [])
 
   useEffect(() => {
     ;(async () => {
@@ -124,7 +162,12 @@ function StudentHome() {
           </button>
         ))}
       </div>
-      {tab === 'workouts' && <StudentWorkouts workouts={workouts} />}
+      {tab === 'workouts' && (
+        <>
+          <StudentPlan plans={byClient[client.id] ?? []} />
+          <StudentWorkouts workouts={workouts} />
+        </>
+      )}
       {tab === 'weight' && <WeightSection clientId={client.id} weights={weights} onChange={() => {}} readOnly />}
       {tab === 'measures' && <MeasureSection clientId={client.id} readOnly />}
       {tab === 'photos' && <PhotoSection clientId={client.id} readOnly />}
