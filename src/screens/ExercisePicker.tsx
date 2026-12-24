@@ -5,6 +5,7 @@ import { CATEGORIES } from '../exercises'
 import { IconClose } from '../icons'
 import { haptic } from '../telegram'
 import type { CustomExercise } from '../types'
+import { TechniqueButton } from './TechniqueCard'
 
 export default function ExercisePicker({
   added,
@@ -70,6 +71,7 @@ export default function ExercisePicker({
                   }}
                 >
                   <span className="grow">{name}</span>
+                  <TechniqueButton name={name} />
                   {isAdded ? <span className="tag">добавлено</span> : <span className="plus">+</span>}
                 </li>
               )

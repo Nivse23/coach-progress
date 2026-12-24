@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { db, newId } from '../db'
 import { CATEGORIES } from '../exercises'
-import { IconClose } from '../icons'
+import { IconChevron, IconClose } from '../icons'
 import { confirmAsk, haptic } from '../telegram'
 import type { CustomExercise } from '../types'
+import { hasTechnique } from '../technique'
+import TechniqueCard from './TechniqueCard'
 
 export default function Exercises() {
   const [cat, setCat] = useState<string>('all')
   const [q, setQ] = useState('')
   const [custom, setCustom] = useState<CustomExercise[]>([])
+  const [tech, setTech] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [newCat, setNewCat] = useState(CATEGORIES[0].id)
@@ -101,8 +104,17 @@ export default function Exercises() {
           </div>
           <ul className="ex-list">
             {c.list.map((e) => (
-              <li key={e.custom?.id ?? e.name}>
+              <li
+                key={e.custom?.id ?? e.name}
+                className={!e.custom && hasTechnique(e.name) ? 'pick' : undefined}
+                onClick={() => !e.custom && hasTechnique(e.name) && setTech(e.name)}
+              >
                 <span className="grow">{e.name}</span>
+                {!e.custom && hasTechnique(e.name) && (
+                  <span className="chev">
+                    <IconChevron />
+                  </span>
+                )}
                 {e.custom && (
                   <>
                     <span className="tag">своё</span>
@@ -116,6 +128,8 @@ export default function Exercises() {
           </ul>
         </section>
       ))}
+
+      {tech && <TechniqueCard name={tech} onClose={() => setTech(null)} />}
     </>
   )
 }

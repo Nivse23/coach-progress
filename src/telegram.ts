@@ -49,14 +49,26 @@ export function confirmAsk(text: string): Promise<boolean> {
   return Promise.resolve(window.confirm(text))
 }
 
+// Кто сейчас ждёт «Назад»: срабатывает только верхний (карточка поверх экрана)
+const backStack: (() => void)[] = []
+const runBack = () => backStack.at(-1)?.()
+
 /** Показывает системную кнопку «Назад» Telegram (или прячет, если onBack = null). */
 export function setBackButton(onBack: (() => void) | null): () => void {
   if (!insideTelegram || !tg) return () => {}
   if (!onBack) {
-    tg.BackButton.hide()
+    if (!backStack.length) tg.BackButton.hide()
     return () => {}
   }
-  tg.BackButton.show()
-  tg.BackButton.onClick(onBack)
-  return () => tg.BackButton.offClick(onBack)
+  const app = tg
+  if (!backStack.length) app.BackButton.onClick(runBack)
+  backStack.push(onBack)
+  app.BackButton.show()
+  return () => {
+    const i = backStack.lastIndexOf(onBack)
+    if (i >= 0) backStack.splice(i, 1)
+    if (backStack.length) return
+    app.BackButton.offClick(runBack)
+    app.BackButton.hide()
+  }
 }

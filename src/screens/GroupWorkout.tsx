@@ -8,6 +8,7 @@ import type { Client, WorkoutExercise } from '../types'
 import { fmtSets } from '../workoutStats'
 import ExercisePicker from './ExercisePicker'
 import ExerciseProgress from './ExerciseProgress'
+import { TechniqueButton } from './TechniqueCard'
 import { catName, DateBar, emptySet, newSets, prevOf, SetsEditor, useWorkouts } from './workoutParts'
 
 const initials = (c: Client) => (c.firstName[0] ?? '') + (c.lastName[0] ?? '')
@@ -122,6 +123,7 @@ export default function GroupWorkout({ ids, date: initialDate }: { ids: string[]
               <div className="eyebrow">{catName(category)}</div>
               <div className="ex-name">{name}</div>
             </div>
+            <TechniqueButton name={name} />
             <button className="icon" onClick={() => removeAll(name)} aria-label="Убрать у всех">
               <IconClose />
             </button>

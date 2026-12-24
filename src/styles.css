@@ -268,3 +268,21 @@ input[type='date']::-webkit-calendar-picker-indicator { filter: invert(0.7); }
 .backup-steps li + li { margin-top: 6px; }
 .backup-hint { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .backup-hint .title { font-weight: 700; }
+
+/* --- Карточка техники --- */
+.sheet.tech { z-index: 45; }
+.tech .sheet-head { gap: 12px; align-items: flex-start; }
+.tech-video { position: relative; overflow: hidden; aspect-ratio: 1; max-height: 60vh; margin: 0 auto var(--gap); border-radius: var(--r-card); background: #fdfdfd; }
+.tech-video video { height: 100%; width: auto; max-width: none; display: block; }
+.tech-note { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: #5d6468; }
+.tech-info { display: flex; flex-direction: column; gap: 12px; }
+.tech-info > div { display: flex; flex-direction: column; gap: 2px; }
+.tech-muscle { padding-left: 12px; border-left: 3px solid #f0a5a0; }
+.tech-muscle.main { border-left-color: #e8352b; }
+.tech-list, .tech-steps { margin: 10px 0 0; padding-left: 20px; line-height: 1.45; }
+.tech-list li + li, .tech-steps li + li { margin-top: 8px; }
+.tech-list li::marker, .tech-steps li::marker { color: var(--accent); font-weight: 800; }
+.tech-list.bad li::marker { color: var(--danger); }
+.ex-tools { display: flex; gap: 8px; margin-bottom: 10px; }
+.ex-tools .btn { flex: 1; }
+.ex-list .btn.small { padding: 6px 10px; font-size: 13px; }

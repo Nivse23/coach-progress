@@ -7,6 +7,7 @@ import type { WorkoutExercise } from '../types'
 import { doneExercises, fmtSets } from '../workoutStats'
 import ExercisePicker from './ExercisePicker'
 import ExerciseProgress from './ExerciseProgress'
+import { TechniqueButton } from './TechniqueCard'
 import { catName, DateBar, emptySet, fmtShort, newSets, prevOf, SetsEditor, useWorkouts } from './workoutParts'
 
 export default function WorkoutSection({
@@ -112,11 +113,14 @@ export default function WorkoutSection({
                 <div className="ex-name">{e.name}</div>
                 {prev && <div className="muted small">Прошлый раз: {fmtSets(prev.sets)}</div>}
               </div>
-              <button className="btn small" onClick={() => setProgress(e.name)}>
-                График
-              </button>
               <button className="icon" onClick={() => removeEx(e)} aria-label="Убрать упражнение">
                 <IconClose />
+              </button>
+            </div>
+            <div className="ex-tools">
+              <TechniqueButton name={e.name} />
+              <button className="btn small" onClick={() => setProgress(e.name)}>
+                График
               </button>
             </div>
             <SetsEditor sets={e.sets} prev={prev?.sets} onChange={(sets) => updateEx(e.id, { sets })} />
