@@ -2,15 +2,17 @@ import { useEffect, useState } from 'react'
 import { useCloudVersion } from '../cloud'
 import { db, newId, today } from '../db'
 import { IconClose } from '../icons'
+import { dateError, MEASURE, toNumber, within } from '../limits'
 import { confirmAsk, haptic } from '../telegram'
 import { MEASURE_FIELDS, type MeasureKey, type Measurement } from '../types'
 
 const fmt = (d: string) => new Date(d + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: '2-digit' })
 
-export default function MeasureSection({ clientId, readOnly }: { clientId: string; readOnly?: boolean }) {
+export default function MeasureSection({ clientId, student }: { clientId: string; student?: boolean }) {
   const [list, setList] = useState<Measurement[]>([])
   const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(today())
+  const [error, setError] = useState('')
   const [vals, setVals] = useState<Partial<Record<MeasureKey, string>>>({})
 
   const version = useCloudVersion()
@@ -21,15 +23,23 @@ export default function MeasureSection({ clientId, readOnly }: { clientId: strin
 
   async function save() {
     const values: Measurement['values'] = {}
+    let err = dateError(date)
     for (const f of MEASURE_FIELDS) {
-      const n = parseFloat((vals[f.key] ?? '').replace(',', '.'))
-      if (Number.isFinite(n) && n > 0) values[f.key] = n
+      const raw = vals[f.key]?.trim()
+      if (!raw) continue
+      const n = toNumber(raw)
+      if (within(n, MEASURE)) values[f.key] = n
+      else err ||= `${f.label}: укажите число от ${MEASURE.min} до ${MEASURE.max} см`
     }
-    if (!Object.keys(values).length) {
-      haptic('error')
-      return
+    if (!Object.keys(values).length) err ||= 'Заполните хотя бы один замер'
+    setError(err)
+    if (err) return haptic('error')
+    try {
+      await db.saveMeasurement({ id: newId(), clientId, date, values, ...(student ? { by: 'student' } : {}) })
+    } catch (e) {
+      setError(`Не сохранилось: ${(e as Error).message}`)
+      return haptic('error')
     }
-    await db.saveMeasurement({ id: newId(), clientId, date, values })
     setVals({})
     setAdding(false)
     haptic('success')
@@ -51,7 +61,7 @@ export default function MeasureSection({ clientId, readOnly }: { clientId: strin
 
   return (
     <>
-      {!adding && !readOnly && (
+      {!adding && (
         <button className="btn primary block" style={{ marginBottom: 12 }} onClick={() => setAdding(true)}>
           Внести замеры
         </button>
@@ -61,7 +71,7 @@ export default function MeasureSection({ clientId, readOnly }: { clientId: strin
         <div className="card form">
           <div className="row2">
             <h2 style={{ alignSelf: 'center' }}>Новые замеры</h2>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input type="date" aria-label="Дата" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
           <div className="row3">
             {MEASURE_FIELDS.map((f) => (
@@ -75,8 +85,15 @@ export default function MeasureSection({ clientId, readOnly }: { clientId: strin
               </label>
             ))}
           </div>
+          {error && <div className="export-msg error">{error}</div>}
           <div className="actions">
-            <button className="btn" onClick={() => setAdding(false)}>
+            <button
+              className="btn"
+              onClick={() => {
+                setAdding(false)
+                setError('')
+              }}
+            >
               Отмена
             </button>
             <button className="btn primary" onClick={save}>
@@ -134,13 +151,14 @@ export default function MeasureSection({ clientId, readOnly }: { clientId: strin
               <li key={m.id} style={{ gridTemplateColumns: '1fr auto' }}>
                 <span>
                   {fmt(m.date)}
+                  {m.by && !student && <span className="muted small"> · от ученика</span>}
                   <div className="muted small">
                     {MEASURE_FIELDS.filter((f) => m.values[f.key] !== undefined)
                       .map((f) => `${f.label} ${m.values[f.key]}`)
                       .join(' · ')}
                   </div>
                 </span>
-                {!readOnly && (
+                {(!student || m.by) && (
                   <button className="icon" onClick={() => remove(m)} aria-label="Удалить">
                     <IconClose />
                   </button>

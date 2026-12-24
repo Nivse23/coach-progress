@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { daysSince, db, newId, today } from '../db'
 import { IconClose, IconPlus } from '../icons'
+import { dateError, toNumber, WEIGHT, within } from '../limits'
 import { confirmAsk, haptic } from '../telegram'
 import type { WeightEntry } from '../types'
 
@@ -69,15 +70,17 @@ export default function WeightSection({
   clientId,
   weights,
   onChange,
-  readOnly,
+  student,
 }: {
   clientId: string
   weights: WeightEntry[]
   onChange: () => void
-  readOnly?: boolean
+  /** Открыл ученик: удалить он может только то, что внёс сам */
+  student?: boolean
 }) {
   const [date, setDate] = useState(today())
   const [kg, setKg] = useState('')
+  const [error, setError] = useState('')
   const [period, setPeriod] = useState<(typeof PERIODS)[number]['key']>('3m')
 
   const days = PERIODS.find((p) => p.key === period)!.days
@@ -85,12 +88,19 @@ export default function WeightSection({
   const change = inPeriod.length > 1 ? +(inPeriod.at(-1)!.weightKg - inPeriod[0].weightKg).toFixed(1) : undefined
 
   async function add() {
-    const w = parseFloat(kg.replace(',', '.'))
-    if (!Number.isFinite(w) || w <= 0) {
-      haptic('error')
-      return
+    const w = toNumber(kg)
+    const err = dateError(date) || (within(w, WEIGHT) ? '' : `Укажите вес от ${WEIGHT.min} до ${WEIGHT.max} кг`)
+    setError(err)
+    if (err) return haptic('error')
+    // Второй вес за тот же день — скорее всего исправление
+    const same = weights.find((x) => x.date === date && x.by === (student ? 'student' : undefined))
+    if (same && !(await confirmAsk(`За ${fmtDate(date)} уже записано ${same.weightKg} кг. Заменить на ${w} кг?`))) return
+    try {
+      await db.saveWeight({ id: same?.id ?? newId(), clientId, date, weightKg: w, ...(student ? { by: 'student' } : {}) })
+    } catch (e) {
+      setError(`Не сохранилось: ${(e as Error).message}`)
+      return haptic('error')
     }
-    await db.saveWeight({ id: newId(), clientId, date, weightKg: w })
     setKg('')
     haptic('success')
     onChange()
@@ -122,15 +132,14 @@ export default function WeightSection({
       </div>
 
       <div className="card">
-        {!readOnly && (
-          <div className="add-row">
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-            <input inputMode="decimal" placeholder="Вес, кг" value={kg} onChange={(e) => setKg(e.target.value)} />
-            <button className="btn primary" onClick={add} aria-label="Добавить замер">
-              <IconPlus />
-            </button>
-          </div>
-        )}
+        <div className="add-row">
+          <input type="date" aria-label="Дата" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
+          <input inputMode="decimal" placeholder="Вес, кг" value={kg} onChange={(e) => setKg(e.target.value)} />
+          <button className="btn primary" onClick={add} aria-label="Добавить замер">
+            <IconPlus />
+          </button>
+        </div>
+        {error && <div className="export-msg error">{error}</div>}
         {weights.length === 0 && <p className="muted center small">Записей веса пока нет</p>}
         <ul className="weights">
           {[...weights].reverse().map((w, i, arr) => {
@@ -138,14 +147,21 @@ export default function WeightSection({
             const d = prev ? +(w.weightKg - prev.weightKg).toFixed(1) : undefined
             return (
               <li key={w.id}>
-                <span>{new Date(w.date + 'T00:00').toLocaleDateString('ru-RU')}</span>
+                <span>
+                  {new Date(w.date + 'T00:00').toLocaleDateString('ru-RU')}
+                  {w.by && !student && <div className="muted small">от ученика</div>}
+                </span>
                 <b className="num">{w.weightKg} кг</b>
                 <span className={d ? (d < 0 ? 'down' : 'up') : 'muted'}>{d ? (d > 0 ? `+${d}` : d) : ''}</span>
-                {!readOnly && (
-                  <button className="icon" onClick={() => remove(w)} aria-label="Удалить">
-                    <IconClose />
-                  </button>
-                )}
+                {/* Место под кнопку оставляем всегда, чтобы столбцы не съезжали */}
+                <button
+                  className="icon"
+                  style={student && !w.by ? { visibility: 'hidden' } : undefined}
+                  onClick={() => remove(w)}
+                  aria-label="Удалить"
+                >
+                  <IconClose />
+                </button>
               </li>
             )
           })}

@@ -3,7 +3,8 @@
 // Кто обращается, решает только подпись Telegram, проверенная в index.js:
 //   тренер (ID из ALLOWED_IDS) — читает и меняет свои записи;
 //   ученик (есть в members)    — читает записи своей карточки (без заметок тренера),
-//                                записывает только свои тренировки за последние дни и их оценку;
+//                                записывает свои тренировки за последние дни и их оценку,
+//                                вносит вес, замеры и фото, удаляет из них только внесённые им самим;
 //   остальные                  — ничего, пока не откроют приглашение.
 
 const STORES = ['clients', 'weights', 'photos', 'measurements', 'workouts', 'plans', 'feedback', 'exercises']
@@ -12,6 +13,7 @@ const PAGE = 300
 const MAX_CHANGES = 200
 const MAX_SYNC_BYTES = 1_000_000
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
+const MAX_STUDENT_PHOTO_BYTES = 3 * 1024 * 1024 // приложение сжимает снимки, обычно они в 5–10 раз меньше
 const INVITE_DAYS = 7
 const STUDENT_DAYS = 14 // за сколько прошедших дней ученик может дослать тренировку
 
@@ -105,6 +107,52 @@ function cleanChange(c, now) {
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '')
 
+// Записи, которые ученик вносит сам. Границы те же, что в приложении (src/limits.ts)
+const OWN_STORES = ['weights', 'measurements', 'photos']
+const MEASURES = ['chest', 'waist', 'hips', 'thigh', 'arm']
+const inRange = (v, min, max) => typeof v === 'number' && v >= min && v <= max
+
+/** Записи веса, замеров и фото, которые уже есть в облаке: чьи они и кто их внёс */
+async function ownRows(env, coachId, ids) {
+  if (!ids.length) return new Map()
+  const { results } = await env.DB.prepare(
+    `SELECT store, id, client_id AS clientId, deleted, data->>'by' AS author FROM records
+     WHERE coach_id = ? AND store IN ('weights', 'measurements', 'photos') AND id IN (SELECT value FROM json_each(?))`,
+  )
+    .bind(coachId, JSON.stringify(ids))
+    .all()
+  return new Map(results.map((r) => [`${r.store}:${r.id}`, r]))
+}
+const isOwn = (row, clientId) => !!row && !row.deleted && row.clientId === clientId && row.author === 'student'
+
+/** Вес, замеры и фото от ученика. row — такая запись уже есть в облаке */
+function ownChange(c, clientId, now, row) {
+  if (typeof c.id !== 'string' || !ID.test(c.id)) return null
+  if (row && !isOwn(row, clientId)) return null // внёс тренер, чужая или уже удалена
+  if (c.deleted) return row ? { store: c.store, id: c.id, at: c.at, deleted: true } : null
+  const d = c.data
+  if (!d || d.clientId !== clientId || !/^\d{4}-\d\d-\d\d$/.test(d.date)) return null
+  if (!(Date.parse(d.date) < now + 2 * 86400_000)) return null
+
+  const base = { id: c.id, clientId, date: d.date, by: 'student' }
+  if (c.store === 'weights') return inRange(d.weightKg, 20, 400) ? { ...c, data: { ...base, weightKg: d.weightKg } } : null
+  if (c.store === 'photos') {
+    const note = str(d.note, 200)
+    return { ...c, data: { ...base, ...(note ? { note } : {}) } }
+  }
+  const values = Object.fromEntries(MEASURES.filter((k) => inRange(d.values?.[k], 5, 300)).map((k) => [k, d.values[k]]))
+  return Object.keys(values).length ? { ...c, data: { ...base, values } } : null
+}
+
+async function studentChanges(env, who, changes) {
+  const now = Date.now()
+  const own = (c) => OWN_STORES.includes(c?.store)
+  const rows = await ownRows(env, who.coachId, changes.filter(own).map((c) => String(c.id)))
+  return changes
+    .map((c) => (own(c) ? ownChange(c, who.clientId, now, rows.get(`${c.store}:${c.id}`)) : studentChange(c, who.clientId, now)))
+    .filter(Boolean)
+}
+
 /**
  * Изменения от ученика: собираем запись заново только из разрешённых полей.
  * Чужие карточки, другие виды записей, удаления и старые даты пропускаем молча —
@@ -193,8 +241,7 @@ async function sync(request, env, who) {
   const changes = body.changes ?? []
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) fail(400, 'bad_request', 'Неверный запрос')
   if (changes.length) {
-    const allowed =
-      who.role === 'trainer' ? changes : changes.map((c) => studentChange(c, who.clientId, Date.now())).filter(Boolean)
+    const allowed = who.role === 'trainer' ? changes : await studentChanges(env, who, changes)
     if (allowed.length) await push(env, who.coachId, allowed)
   }
   const since = Number.isSafeInteger(body.since) && body.since > 0 ? body.since : 0
@@ -251,11 +298,18 @@ async function revoke(request, env, who) {
 }
 
 async function putPhoto(request, env, who, id) {
-  if (who.role !== 'trainer') fail(403, 'read_only', 'Менять эти данные может только тренер')
+  const student = who.role === 'student'
   const type = request.headers.get('content-type') || ''
   if (!/^image\/(jpeg|png|webp)$/.test(type)) fail(400, 'bad_request', 'Это не фото')
   const bytes = await request.arrayBuffer()
-  if (!bytes.byteLength || bytes.byteLength > MAX_PHOTO_BYTES) fail(413, 'too_big', 'Фото слишком большое')
+  if (!bytes.byteLength || bytes.byteLength > (student ? MAX_STUDENT_PHOTO_BYTES : MAX_PHOTO_BYTES))
+    fail(413, 'too_big', 'Фото слишком большое')
+  if (student) {
+    const row = (await ownRows(env, who.coachId, [id])).get(`photos:${id}`)
+    // Чужой снимок не трогаем. Отвечаем без ошибки: иначе у ученика встанет вся очередь,
+    // если тренер удалил фото, пока оно отправлялось повторно
+    if (row && !isOwn(row, who.clientId)) return { ok: true, skipped: true }
+  }
   await env.PHOTOS.put(photoKey(who.coachId, id), bytes, { metadata: { type } })
   return { ok: true }
 }

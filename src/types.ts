@@ -11,12 +11,16 @@ export interface Client {
   createdAt: string
 }
 
+/** Кто внёс запись; нет — тренер. Для записей ученика это поле ставит сервер */
+export type Author = 'student'
+
 export interface WeightEntry {
   id: string
   clientId: string
   date: string // YYYY-MM-DD
   weightKg: number
   note?: string
+  by?: Author
 }
 
 export interface Photo {
@@ -25,6 +29,7 @@ export interface Photo {
   date: string // YYYY-MM-DD
   blob: Blob
   note?: string
+  by?: Author
 }
 
 export const MEASURE_FIELDS = [
@@ -42,6 +47,7 @@ export interface Measurement {
   clientId: string
   date: string // YYYY-MM-DD
   values: Partial<Record<MeasureKey, number>> // см (или % для жира)
+  by?: Author
 }
 
 /** Подход: вес и повторы храним как введённый текст (чтобы «72,5» не ломалось при вводе) */

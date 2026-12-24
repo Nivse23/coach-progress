@@ -115,7 +115,12 @@ await ok('ученик не может изменить чужое, програ
   const before = JSON.stringify((await drain(COACH, 0)).records)
   const w = (c, d) => ch('workouts', `${c}_${d}`, { clientId: c, date: d, exercises: [{ id: 'x', name: 'Взлом', sets: [] }] })
   const r = await call(ann, '/api/sync', { changes: [
-    ch('weights', `x-${run}`, { clientId: A, date: day(0), weightKg: 1 }),
+    // вне границ, чужая карточка, будущая дата, подмена и удаление записей тренера и чужих
+    ch('weights', `x1-${run}`, { clientId: A, date: day(0), weightKg: 1 }), ch('weights', `x2-${run}`, { clientId: A, date: day(0), weightKg: '70' }),
+    ch('weights', `x3-${run}`, { clientId: B, date: day(0), weightKg: 70 }), ch('weights', `x4-${run}`, { clientId: A, date: day(5), weightKg: 70 }),
+    ch('weights', `wa-${run}`, { clientId: A, date: day(0), weightKg: 70 }), ch('weights', `wa-${run}`), ch('weights', `none-${run}`),
+    ch('weights', `wb-${run}`, { clientId: A, date: day(0), weightKg: 70 }), ch('weights', `wb-${run}`), ch('weights', "x' OR 1", { clientId: A, date: day(0), weightKg: 70 }),
+    ch('measurements', `x5-${run}`, { clientId: A, date: day(0), values: { hack: 50, waist: 1000 } }), ch('photos', `pb-${run}`, { clientId: A, date: day(0) }), ch('photos', `pb-${run}`),
     ch('clients', A, { firstName: 'Взлом' }), ch('clients', A), ch('plans', `${A}_2026-01-02`), ch('photos', `pa-${run}`),
     ch('plans', `${A}_${day(0)}`, { clientId: A, date: day(0), items: [] }),
     w(B, day(0)), w(A, day(-20)), w(A, day(5)), ch('workouts', `${A}_2026-01-01`),
@@ -124,7 +129,10 @@ await ok('ученик не может изменить чужое, програ
   ] })
   assert.equal(r.status, 200)
   assert.equal(JSON.stringify((await drain(COACH, 0)).records), before)
-  assert.equal((await call(ann, `/api/photo/pa-${run}`, null, { method: 'PUT', type: 'image/jpeg', raw: 'x' })).status, 403)
+  for (const id of ['pa', 'pb']) {
+    assert.equal((await call(ann, `/api/photo/${id}-${run}`, null, { method: 'PUT', type: 'image/jpeg', raw: 'x' })).body.skipped, true)
+    assert.equal((await call(COACH, `/api/photo/${id}-${run}`, null, { method: 'GET' })).body.toString(), 'JPEG-' + id)
+  }
   for (const p of ['/api/invite', '/api/revoke', '/api/access']) assert.equal((await call(ann, p, { clientId: A })).status, 403)
 })
 await ok('ученик записывает свою тренировку и оценку, лишние поля отбрасываются', async () => {
@@ -140,6 +148,34 @@ await ok('ученик записывает свою тренировку и о�
     { id, clientId: A, date: d, rating: 'good', comment: 'Легко' },
   ])
   assert.ok(!JSON.stringify((await drain(bob, 0)).records).includes('Легко'))
+})
+await ok('ученик вносит вес, замеры и фото с пометкой, удаляет только своё', async () => {
+  const d = '2026-03-01', ids = ['sw', 'sm', 'sp'].map((x) => `${x}-${run}`)
+  let since = (await drain(COACH, 0)).cursor
+  assert.equal((await call(ann, `/api/photo/${ids[2]}`, null, { method: 'PUT', type: 'image/jpeg', raw: 'МОЁ' })).body.ok, true)
+  await call(ann, '/api/sync', { changes: [
+    ch('weights', ids[0], { clientId: A, date: d, weightKg: 70.5, evil: 1 }),
+    ch('measurements', ids[1], { clientId: A, date: d, values: { waist: 70, hack: 1 }, by: 'trainer' }),
+    ch('photos', ids[2], { clientId: A, date: d, note: 'Спереди' }),
+  ] })
+  let r = await drain(COACH, since)
+  const base = { clientId: A, date: d, by: 'student' }
+  assert.deepEqual(r.records.map((x) => x.data), [
+    { id: ids[0], ...base, weightKg: 70.5 }, { id: ids[1], ...base, values: { waist: 70 } }, { id: ids[2], ...base, note: 'Спереди' },
+  ])
+  assert.equal((await call(COACH, `/api/photo/${ids[2]}`, null, { method: 'GET' })).body.toString(), 'МОЁ')
+  assert.equal((await call(bob, `/api/photo/${ids[2]}`, null, { method: 'GET' })).status, 404)
+  // чужой ученик не удалит, сам — удалит, и снимок сотрётся
+  await call(bob, '/api/sync', { changes: ids.map((id, i) => ch(['weights', 'measurements', 'photos'][i], id)) })
+  assert.equal((await drain(COACH, r.cursor)).records.length, 0)
+  await call(ann, '/api/sync', { changes: [ch('weights', ids[0]), ch('photos', ids[2])] })
+  r = await drain(COACH, r.cursor)
+  assert.deepEqual(r.records.map((x) => [x.id, x.deleted]), [[ids[0], true], [ids[2], true]])
+  assert.equal((await call(COACH, `/api/photo/${ids[2]}`, null, { method: 'GET' })).status, 404)
+  // удалённое не воскресает
+  await call(ann, '/api/sync', { changes: [ch('weights', ids[0], { clientId: A, date: d, weightKg: 70 })] })
+  assert.equal((await drain(COACH, r.cursor)).records.length, 0)
+  await call(COACH, '/api/sync', { changes: [ch('measurements', ids[1])] })
 })
 await ok('побеждает поздняя правка, проигравший получает верную версию', async () => {
   const id = `wa-${run}`

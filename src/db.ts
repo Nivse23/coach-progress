@@ -1,7 +1,7 @@
 // Слой хранения данных.
 // IndexedDB: рабочая копия данных на устройстве, где открыт Telegram.
 // Каждая правка попадает ещё и в очередь outbox — оттуда её забирает облако (cloud.ts).
-import type { Client, CustomExercise, Feedback, Measurement, Photo, Plan, WeightEntry, Workout } from './types'
+import type { Author, Client, CustomExercise, Feedback, Measurement, Photo, Plan, WeightEntry, Workout } from './types'
 
 let dbName = 'fit-trainer'
 const DB_VERSION = 6
@@ -316,6 +316,8 @@ export const ago = (date: string) => {
 
 const RATING_TEXT = { bad: '😣 плохо', ok: '😐 нормально', good: '💪 хорошо' }
 
+const from = (by?: Author) => (by ? ' · от ученика' : '')
+
 const byDate = <T extends { date: string }>(a: T, b: T) => a.date.localeCompare(b.date)
 
 export const db = {
@@ -365,10 +367,10 @@ export const db = {
       all<Feedback>('feedback'),
     ])
     const finished = new Set(f.map((x) => x.id))
-    const photoDays = new Map<string, { clientId: string; date: string; n: number }>()
+    const photoDays = new Map<string, { clientId: string; date: string; n: number; by?: Author }>()
     for (const x of p) {
-      const k = x.clientId + x.date
-      const g = photoDays.get(k) ?? { clientId: x.clientId, date: x.date, n: 0 }
+      const k = x.clientId + x.date + (x.by ?? '')
+      const g = photoDays.get(k) ?? { clientId: x.clientId, date: x.date, n: 0, by: x.by }
       g.n++
       photoDays.set(k, g)
     }
@@ -386,19 +388,23 @@ export const db = {
         date: x.date,
         text: `Тренировка · ${x.exercises.length} упр.`,
       })),
-      ...w.map((x) => ({ clientId: x.clientId, kind: 'weight' as const, date: x.date, text: `Вес ${x.weightKg} кг` })),
-      ...m.map((x) => ({ clientId: x.clientId, kind: 'measure' as const, date: x.date, text: 'Новые замеры тела' })),
+      ...w.map((x) => ({ clientId: x.clientId, kind: 'weight' as const, date: x.date, text: `Вес ${x.weightKg} кг${from(x.by)}` })),
+      ...m.map((x) => ({ clientId: x.clientId, kind: 'measure' as const, date: x.date, text: `Новые замеры тела${from(x.by)}` })),
       ...[...photoDays.values()].map((g) => ({
         clientId: g.clientId,
         kind: 'photo' as const,
         date: g.date,
-        text: `Фото прогресса · ${g.n} шт.`,
+        text: `Фото прогресса · ${g.n} шт.${from(g.by)}`,
       })),
     ].sort((a, b) => b.date.localeCompare(a.date))
   },
 
   // Вес
-  listWeights: async (clientId: string) => (await byClient<WeightEntry>('weights', clientId)).sort(byDate),
+  listWeights: async (clientId: string) => 
+    (await byClient<WeightEntry>('weights', clientId)).sort(
+      // За один день записали оба — текущим считаем вес от тренера
+      (a, b) => byDate(a, b) || +!!b.by - +!!a.by,
+    ),
   saveWeight: (w: WeightEntry) => put('weights', w),
   deleteWeight: (id: string) => del('weights', id),
 

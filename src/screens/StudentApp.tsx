@@ -1,4 +1,4 @@
-// Кабинет ученика: выполнение программы, свой прогресс и библиотека техники
+// Кабинет ученика: выполнение программы, свой вес, замеры и фото и библиотека техники
 import { useEffect, useState } from 'react'
 import { useCloud } from '../cloud'
 import { addDays, db, today } from '../db'
@@ -175,6 +175,8 @@ function StudentHome() {
     })()
   }, [cloud.version])
 
+  const reloadWeights = () => void (client && db.listWeights(client.id).then(setWeights))
+
   if (!client) return <p className="muted center">{cloud.error || 'Загрузка…'}</p>
 
   return (
@@ -211,9 +213,9 @@ function StudentHome() {
           <StudentWorkouts workouts={workoutsBy[client.id] ?? []} />
         </>
       )}
-      {tab === 'weight' && <WeightSection clientId={client.id} weights={weights} onChange={() => {}} readOnly />}
-      {tab === 'measures' && <MeasureSection clientId={client.id} readOnly />}
-      {tab === 'photos' && <PhotoSection clientId={client.id} readOnly />}
+      {tab === 'weight' && <WeightSection clientId={client.id} weights={weights} onChange={reloadWeights} student />}
+      {tab === 'measures' && <MeasureSection clientId={client.id} student />}
+      {tab === 'photos' && <PhotoSection clientId={client.id} student />}
     </>
   )
 }

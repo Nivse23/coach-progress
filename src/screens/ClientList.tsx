@@ -20,6 +20,7 @@ const feedIcon = { weight: <IconScale />, measure: <IconRuler />, photo: <IconCa
 export default function ClientList({ nav }: { nav: Nav }) {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [events, setEvents] = useState<ActivityEvent[]>([])
+  const [shown, setShown] = useState(5)
   const [q, setQ] = useState('')
   const cloud = useCloud()
 
@@ -110,7 +111,7 @@ export default function ClientList({ nav }: { nav: Nav }) {
           </div>
           <div className="card">
             <ul className="feed">
-              {events.slice(0, 5).map((e, i) => (
+              {events.slice(0, shown).map((e, i) => (
                 <li key={i} onClick={() => nav.push({ name: 'client', id: e.clientId })}>
                   <div className="feed-ic">{feedIcon[e.kind]}</div>
                   <div className="grow">
@@ -121,6 +122,11 @@ export default function ClientList({ nav }: { nav: Nav }) {
                 </li>
               ))}
             </ul>
+            {events.length > shown && (
+              <button className="btn small block" onClick={() => setShown((n) => n + 10)}>
+                Показать ещё
+              </button>
+            )}
           </div>
         </>
       )}

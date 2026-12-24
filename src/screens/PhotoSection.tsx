@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCloudVersion } from '../cloud'
 import { compressImage, db, newId, today } from '../db'
 import { IconCamera, IconCompare } from '../icons'
+import { dateError } from '../limits'
 import { confirmAsk, haptic } from '../telegram'
 import type { Photo } from '../types'
 
 const fmt = (d: string) => new Date(d + 'T00:00').toLocaleDateString('ru-RU')
 
-export default function PhotoSection({ clientId, readOnly }: { clientId: string; readOnly?: boolean }) {
+export default function PhotoSection({ clientId, student }: { clientId: string; student?: boolean }) {
   const [photos, setPhotos] = useState<Photo[]>([])
   const [open, setOpen] = useState<Photo | null>(null)
   const [busy, setBusy] = useState(false)
   const [date, setDate] = useState(today())
   const [note, setNote] = useState('')
+  const [error, setError] = useState('')
   // Режим сравнения: выбираем 2 фото и смотрим их рядом
   const [comparing, setComparing] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
@@ -31,18 +33,33 @@ export default function PhotoSection({ clientId, readOnly }: { clientId: string;
   async function onFiles(files: FileList | null) {
     if (!files?.length) return
     setBusy(true)
+    setError('')
+    let failed = 0
     try {
       for (const file of Array.from(files)) {
-        const blob = await compressImage(file)
-        await db.savePhoto({ id: newId(), clientId, date, blob, note: note.trim() || undefined })
+        try {
+          const blob = await compressImage(file)
+          const text = note.trim()
+          await db.savePhoto({ id: newId(), clientId, date, blob, ...(text ? { note: text } : {}), ...(student ? { by: 'student' } : {}) })
+        } catch {
+          failed++ // остальные снимки всё равно сохраняем
+        }
       }
-      setNote('')
-      haptic('success')
+      if (failed) setError(`Не получилось добавить: ${failed} из ${files.length}. Попробуйте другой снимок или JPEG.`)
+      else setNote('')
+      haptic(failed ? 'error' : 'success')
       await reload()
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
     }
+  }
+
+  function pick() {
+    const err = dateError(date)
+    setError(err)
+    if (err) return haptic('error')
+    fileRef.current?.click()
   }
 
   async function remove(p: Photo) {
@@ -103,26 +120,22 @@ export default function PhotoSection({ clientId, readOnly }: { clientId: string;
         </div>
       )}
 
-      {!comparing && readOnly && photos.length > 1 && (
-        <button className="btn block" style={{ marginBottom: 12 }} onClick={startCompare}>
-          <IconCompare /> Сравнить до и после
-        </button>
-      )}
-
-      {!comparing && !readOnly && (
+      {!comparing && (
         <div className="card">
           <div className="add-row">
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-            <input placeholder="Подпись" value={note} onChange={(e) => setNote(e.target.value)} />
+            <input type="date" aria-label="Дата" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
+            <input placeholder="Подпись" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
           <div className="actions">
-            <button className="btn primary" disabled={busy} onClick={() => fileRef.current?.click()}>
+            <button className="btn primary" disabled={busy} onClick={pick}>
               <IconCamera /> {busy ? 'Сохраняю…' : 'Добавить'}
             </button>
             <button className="btn" disabled={photos.length < 2} onClick={startCompare}>
               <IconCompare /> Сравнить
             </button>
           </div>
+          {error && <div className="export-msg error">{error}</div>}
+          {student && <p className="muted small center" style={{ margin: '10px 0 0' }}>Фото видите только вы и ваш тренер</p>}
           <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => onFiles(e.target.files)} />
         </div>
       )}
@@ -153,8 +166,9 @@ export default function PhotoSection({ clientId, readOnly }: { clientId: string;
             <span>
               {fmt(open.date)}
               {open.note ? ` · ${open.note}` : ''}
+              {open.by && !student ? ' · от ученика' : ''}
             </span>
-            {!readOnly && (
+            {(!student || open.by) && (
               <button className="btn danger small" onClick={() => remove(open)}>
                 Удалить
               </button>
