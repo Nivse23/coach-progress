@@ -322,3 +322,6 @@ input[type='date']::-webkit-calendar-picker-indicator { filter: invert(0.7); }
 .rate-big { font-size: 48px; line-height: 1.3; }
 .fb { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
 .fb-ic { font-size: 30px; line-height: 1; }
+
+.notify-hour { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-weight: 600; }
+.notify-hour .field { width: 110px; margin: 0; }

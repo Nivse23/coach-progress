@@ -10,8 +10,9 @@
 // Переменная (wrangler.toml):
 //   ALLOWED_ORIGIN — адрес приложения, например https://<логин>.github.io
 //
-// Запросы /api/* — облако для тренера и учеников, см. cloud.js.
+// Запросы /api/* — облако для тренера и учеников, см. cloud.js. Сообщения от бота — notify.js.
 import { handleApi } from './cloud.js'
+import { sendReminders } from './notify.js'
 
 const MAX_BYTES = 45 * 1024 * 1024 // 45 МБ (лимит Telegram для ботов — 50 МБ; резервная копия с фото бывает большой)
 const MAX_AGE_SEC = 24 * 60 * 60 // initData старше суток не принимаем
@@ -61,7 +62,12 @@ async function verifyInitData(initData, botToken) {
 }
 
 export default {
-  async fetch(request, env) {
+  // Напоминания ученикам: расписание — в wrangler.toml
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(sendReminders(env))
+  },
+
+  async fetch(request, env, ctx) {
     const origin = env.ALLOWED_ORIGIN || '*'
     const cors = {
       'Access-Control-Allow-Origin': origin,
@@ -84,7 +90,7 @@ export default {
       // Подпись Telegram едет в заголовке, а не в адресе — так она не попадает в журналы
       const auth = request.headers.get('authorization') || ''
       const user = auth.startsWith('tma ') ? await verifyInitData(auth.slice(4), env.BOT_TOKEN) : null
-      return handleApi(request, env, pathname, user, !!user?.id && trainers.includes(String(user.id)), cors)
+      return handleApi(request, env, pathname, user, !!user?.id && trainers.includes(String(user.id)), cors, ctx)
     }
 
     if (request.method !== 'POST') return reply('Method not allowed', 405)

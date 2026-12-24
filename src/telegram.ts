@@ -6,8 +6,10 @@ interface TgWebApp {
   expand(): void
   colorScheme?: 'light' | 'dark'
   initData?: string // подписанная Telegram строка — по ней сервер проверяет, кто вы
-  initDataUnsafe?: { user?: { id: number; first_name?: string }; start_param?: string }
+  initDataUnsafe?: { user?: { id: number; first_name?: string; allows_write_to_pm?: boolean }; start_param?: string }
   openTelegramLink?(url: string): void
+  isVersionAtLeast?(v: string): boolean
+  requestWriteAccess?(cb: (ok: boolean) => void): void
   BackButton: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void }
   HapticFeedback?: { impactOccurred(s: 'light' | 'medium'): void; notificationOccurred(t: 'success' | 'error'): void }
   showConfirm?(text: string, cb: (ok: boolean) => void): void
@@ -52,6 +54,19 @@ export function haptic(kind: 'light' | 'success' | 'error' = 'light') {
 export function confirmAsk(text: string): Promise<boolean> {
   if (insideTelegram && tg?.showConfirm) return new Promise((r) => tg!.showConfirm!(text, r))
   return Promise.resolve(window.confirm(text))
+}
+
+/** Просит разрешить боту писать. Старый Telegram так не умеет — тогда true, а возможность проверит сервер */
+export function askWriteAccess(): Promise<boolean> {
+  if (tg?.initDataUnsafe?.user?.allows_write_to_pm || !tg?.isVersionAtLeast?.('6.9') || !tg.requestWriteAccess)
+    return Promise.resolve(true)
+  return new Promise((resolve) => {
+    try {
+      tg!.requestWriteAccess!(resolve)
+    } catch {
+      resolve(true)
+    }
+  })
 }
 
 // Кто сейчас ждёт «Назад»: срабатывает только верхний (карточка поверх экрана)

@@ -1,7 +1,10 @@
 // Проверка облака на локальной копии сервера: node worker/test/cloud.test.mjs [адрес]
+// Напоминания проверяются, если сервер запущен с --test-scheduled и в .dev.vars есть TG_API="http://127.0.0.1:8798"
+// (вместо Telegram отвечает эта проверка).
 // Перед запуском: worker/.dev.vars с BOT_TOKEN="1:TEST", ALLOWED_IDS="100,200", BOT_USERNAME="test_bot"
 import { createHmac, randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 
 const URL_ = process.argv[2] ?? 'http://127.0.0.1:8799'
 const TOKEN = '1:TEST'
@@ -28,6 +31,24 @@ async function call(user, path, body, opt = {}) {
   const type = r.headers.get('content-type') || ''
   return { status: r.status, body: type.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) }
 }
+// Вместо Telegram: запоминаем сообщения; blocked — кто заблокировал бота, broken — «Telegram не отвечает»
+const sent = [], blocked = new Set()
+let broken = false
+const fake = createServer(async (q, r) => {
+  let b = ''; for await (const c of q) b += c
+  if (q.url.endsWith('/getMe')) return r.end('{"ok":true,"result":{"username":"test_bot"}}')
+  const m = JSON.parse(b)
+  if (broken) { r.statusCode = 500; return r.end('{}') }
+  if (blocked.has(m.chat_id)) { r.statusCode = 403; return r.end('{"ok":false,"description":"Forbidden: bot was blocked by the user"}') }
+  sent.push(m); r.end('{"ok":true}')
+}).listen(8798, '127.0.0.1')
+const inbox = async (id, count = 0) => { // ждём count сообщений человеку id и забираем их
+  for (let k = 0; k < 30 && sent.filter((m) => m.chat_id === id).length < count; k++) await new Promise((r) => setTimeout(r, 50))
+  if (!count) await new Promise((r) => setTimeout(r, 300))
+  const out = sent.filter((m) => m.chat_id === id); for (const m of out) sent.splice(sent.indexOf(m), 1)
+  return out
+}
+const cron = async () => assert.equal((await fetch(URL_ + '/__scheduled?cron=*')).status, 200)
 const ch = (store, id, data, at = Date.now()) => ({ store, id, at, ...(data ? { data: { id, ...data } } : { deleted: true }) })
 let n = 0
 const ok = async (name, f) => { await f(); n++; console.log('ok', name) }
@@ -177,6 +198,52 @@ await ok('ученик вносит вес, замеры и фото с поме
   assert.equal((await drain(COACH, r.cursor)).records.length, 0)
   await call(COACH, '/api/sync', { changes: [ch('measurements', ids[1])] })
 })
+await ok('тренеру приходит одно сообщение о завершённой тренировке', async () => {
+  const [m] = await inbox(100, 1)
+  assert.match(m.text, /^Аня: тренировка завершена\n.+ · 💪 хорошо\nСделано 2 из 2 подх\.\n\n«Легко»$/)
+  assert.ok(m.reply_markup.inline_keyboard[0][0].web_app.url.startsWith('https://'))
+  const d = new Date().toISOString().slice(0, 10), id = `${A}_${d}`
+  const fb = (rating) => call(ann, '/api/sync', { changes: [ch('feedback', id, { clientId: A, date: d, rating })] })
+  await fb('ok'); assert.equal((await inbox(100)).length, 0)
+  assert.equal((await call(COACH, '/api/notify', { enabled: false })).body.enabled, false)
+  const y = new Date(Date.now() - 86400e3).toISOString().slice(0, 10)
+  await call(ann, '/api/sync', { changes: [ch('feedback', `${A}_${y}`, { clientId: A, date: y, rating: 'bad' })] })
+  assert.equal((await inbox(100)).length, 0)
+  assert.equal((await call(COACH, '/api/notify', { enabled: true })).body.enabled, true); await inbox(100, 1)
+})
+await ok('напоминание приходит в свой час один раз, без разрешения — не приходит', async () => {
+  // Часовой пояс, где сейчас полдень
+  const off = 12 - new Date().getUTCHours(), tz = off === 0 ? 'UTC' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`
+  const d = new Date(Date.now() + off * 3600e3).toISOString().slice(0, 10), id = `${B}_${d}`
+  await call(COACH, '/api/sync', { changes: [ch('plans', id, { clientId: B, date: d, note: 'Разминка', items: [{ name: 'Присед', sets: '4', reps: '8–10', weight: '60' }, { name: 'Планка', sets: '1', reps: '', weight: '' }] })] })
+  assert.equal((await call(eve, '/api/notify', { enabled: true })).status, 403)
+  assert.equal((await call(bob, '/api/notify', { tz })).body.enabled, false)
+  await cron(); assert.equal((await inbox(bob.id)).length, 0)
+  blocked.add(bob.id)
+  assert.equal((await call(bob, '/api/notify', { enabled: true, tz })).body.code, 'bot_denied')
+  assert.equal((await call(bob, '/api/notify')).body.enabled, false)
+  blocked.clear()
+  assert.deepEqual((await call(bob, '/api/notify', { enabled: true, hour: 15, tz: tz })).body, { enabled: true, hour: 15 })
+  assert.match((await inbox(bob.id, 1))[0].text, /Напоминания включены/)
+  await cron(); assert.equal((await inbox(bob.id)).length, 0, 'ещё рано')
+  await call(bob, '/api/notify', { hour: 11, tz: 'Нет/Такого' })
+  broken = true; await cron(); await inbox(bob.id); broken = false // сбой Telegram — повторит в следующий раз
+  await cron()
+  assert.equal((await inbox(bob.id, 1))[0].text, 'Сегодня тренировка 💪\n\n• Присед — 4 × 8–10 · 60 кг\n• Планка — 1 подх.\n\nРазминка')
+  await cron(); assert.equal((await inbox(bob.id)).length, 0, 'второй раз не приходит')
+})
+await ok('начатую тренировку не напоминаем, заблокировавшему бота выключаем', async () => {
+  const off = 12 - new Date().getUTCHours(), tz = off === 0 ? 'UTC' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`
+  const d = new Date(Date.now() + off * 3600e3).toISOString().slice(0, 10), id = `${A}_${d}`
+  await call(ann, '/api/notify', { enabled: true, hour: 9, tz }); await inbox(ann.id, 1)
+  const plan = ch('plans', id, { clientId: A, date: d, items: [{ name: 'Жим', sets: '3', reps: '10', weight: '' }] })
+  await call(COACH, '/api/sync', { changes: [plan, ch('workouts', id, { clientId: A, date: d, exercises: [] })] })
+  await cron(); assert.equal((await inbox(ann.id)).length, 0)
+  await call(COACH, '/api/sync', { changes: [ch('workouts', id), ch('feedback', id)] })
+  blocked.add(ann.id); await cron(); await inbox(ann.id)
+  assert.equal((await call(ann, '/api/notify')).body.enabled, false)
+  await call(COACH, '/api/sync', { changes: [ch('plans', id)] })
+})
 await ok('побеждает поздняя правка, проигравший получает верную версию', async () => {
   const id = `wa-${run}`
   await call(COACH, '/api/sync', { since: cur, changes: [ch('weights', id, { clientId: A, date: '2026-01-01', weightKg: 61 })] })
@@ -212,6 +279,7 @@ await ok('старая отправка файлов по-прежнему за�
   assert.equal((await fetch(URL_, { method: 'POST', body: fd })).status, 403)
   assert.equal((await fetch(URL_)).status, 405)
 })
+fake.close()
 console.log(`Все проверки пройдены: ${n}`)
 
 async function drain(user, since) {

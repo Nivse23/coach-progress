@@ -5,6 +5,12 @@ compatibility_date = "2025-01-01"
 [vars]
 # Адрес опубликованного приложения
 ALLOWED_ORIGIN = "https://nivse23.github.io"
+# Что открывает кнопка в сообщениях бота
+APP_URL = "https://nivse23.github.io/coach-progress/"
+
+# Напоминания о тренировках: проверяем каждые 15 минут
+[triggers]
+crons = ["*/15 * * * *"]
 
 # Облако для учеников: записи (D1) и фото (KV). См. README.
 [[d1_databases]]

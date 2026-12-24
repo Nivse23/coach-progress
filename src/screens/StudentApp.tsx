@@ -10,6 +10,7 @@ import ClientStats from './ClientStats'
 import ExerciseProgress from './ExerciseProgress'
 import Exercises from './Exercises'
 import MeasureSection from './MeasureSection'
+import NotifyCard from './NotifyCard'
 import PhotoSection from './PhotoSection'
 import PlanItems from './PlanItems'
 import StudentDay from './StudentDay'
@@ -210,6 +211,7 @@ function StudentHome() {
             exercisesOf={(d) => exercisesOf(client.id, d)}
             onChange={(d, exs) => commit(client.id, d, exs)}
           />
+          <NotifyCard student />
           <StudentWorkouts workouts={workoutsBy[client.id] ?? []} />
         </>
       )}

@@ -7,6 +7,8 @@
 //                                вносит вес, замеры и фото, удаляет из них только внесённые им самим;
 //   остальные                  — ничего, пока не откроют приглашение.
 
+import { notifyFinished, notifySettings, telegram } from './notify.js'
+
 const STORES = ['clients', 'weights', 'photos', 'measurements', 'workouts', 'plans', 'feedback', 'exercises']
 const ID = /^[\w-]{1,100}$/
 const PAGE = 300
@@ -236,13 +238,19 @@ async function pull(env, who, since) {
   return `{"cursor":${cursor},"more":${results.length === PAGE},"records":[${records.join(',')}]}`
 }
 
-async function sync(request, env, who) {
+async function sync(request, env, who, ctx) {
   const body = await readJson(request)
   const changes = body.changes ?? []
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) fail(400, 'bad_request', 'Неверный запрос')
   if (changes.length) {
     const allowed = who.role === 'trainer' ? changes : await studentChanges(env, who, changes)
     if (allowed.length) await push(env, who.coachId, allowed)
+    // Ученик поставил оценку — сообщаем тренеру; ответ приложению это не задерживает
+    if (who.role === 'student') {
+      for (const c of allowed)
+        if (c.store === 'feedback')
+          ctx.waitUntil(notifyFinished(env, who.coachId, who.clientId, c.data).catch((e) => console.error(e)))
+    }
   }
   const since = Number.isSafeInteger(body.since) && body.since > 0 ? body.since : 0
   return pull(env, who, since)
@@ -261,7 +269,7 @@ async function invite(request, env, who) {
   const taken = await env.DB.prepare('SELECT 1 FROM members WHERE coach_id = ? AND client_id = ?').bind(who.coachId, clientId).first()
   if (taken) fail(409, 'connected', 'Ученик уже подключён. Чтобы пригласить заново, сначала закройте доступ.')
 
-  const me = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/getMe`)
+  const me = await telegram(env, 'getMe')
     .then((r) => r.json())
     .catch(() => ({}))
   const bot = me.result?.username || env.BOT_USERNAME
@@ -327,7 +335,7 @@ async function getPhoto(env, who, id, headers) {
 }
 
 /** Все запросы /api/*. user — уже проверенный пользователь Telegram. */
-export async function handleApi(request, env, path, user, isTrainer, cors) {
+export async function handleApi(request, env, path, user, isTrainer, cors, ctx) {
   const headers = { ...cors, 'Cache-Control': 'no-store' }
   const json = (body, status = 200) =>
     new Response(typeof body === 'string' ? body : JSON.stringify(body), {
@@ -349,7 +357,8 @@ export async function handleApi(request, env, path, user, isTrainer, cors) {
     if (photo && request.method === 'PUT') return json(await putPhoto(request, env, who, photo[1]))
 
     if (request.method === 'POST') {
-      if (path === '/api/sync') return json(await sync(request, env, who))
+      if (path === '/api/sync') return json(await sync(request, env, who, ctx))
+      if (path === '/api/notify') return json(await notifySettings(env, user, who, await readJson(request), fail))
       if (['/api/invite', '/api/access', '/api/revoke'].includes(path)) {
         if (who.role !== 'trainer') fail(403, 'trainer_only', 'Это может только тренер')
         return json(await { '/api/invite': invite, '/api/access': access, '/api/revoke': revoke }[path](request, env, who))

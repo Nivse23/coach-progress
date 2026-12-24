@@ -63,6 +63,14 @@ export const getAccess = (clientId: string) => post<Access>('/api/access', { cli
 export const createInvite = (clientId: string) => post<{ link: string; expiresAt: number }>('/api/invite', { clientId })
 export const revokeAccess = (clientId: string) => post('/api/revoke', { clientId })
 
+export interface NotifySettings {
+  enabled: boolean
+  hour: number
+}
+/** Сообщения от бота: пустой patch — прочитать. Часовой пояс телефона нужен, чтобы напомнить вовремя */
+export const notifySettings = (patch: Partial<NotifySettings>) =>
+  post<NotifySettings>('/api/notify', { ...patch, tz: Intl.DateTimeFormat().resolvedOptions().timeZone })
+
 // --- Состояние для экранов ---
 
 export interface CloudState {

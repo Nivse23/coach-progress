@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react'
 import { applyBackup, buildBackup, lastBackupDate, markBackupDone, readBackup, type BackupSummary } from '../backup'
 import CloudCard from './CloudCard'
+import NotifyCard from './NotifyCard'
 import { ago } from '../db'
 import { IconRestore, IconShield } from '../icons'
 import { deliverFile } from '../share'
@@ -89,6 +90,7 @@ export default function Backup() {
       </header>
 
       <CloudCard />
+      <NotifyCard />
 
       <div className="card">
         <div className="backup-head">
